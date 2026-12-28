@@ -64,6 +64,24 @@ async function fetchRoomMembers(roomId) {
   return res.data || []
 }
 
+async function generateUniqueRoomCode() {
+  for (let i = 0; i < 8; i += 1) {
+    const code = String(Math.floor(1000 + Math.random() * 9000))
+    const existsRes = await db
+      .collection('rooms')
+      .where({
+        roomCode: code,
+        status: db.command.in(['open', 'checking']),
+      })
+      .limit(1)
+      .get()
+    if (!existsRes.data || existsRes.data.length === 0) {
+      return code
+    }
+  }
+  return String(Math.floor(1000 + Math.random() * 9000))
+}
+
 exports.main = async (event) => {
   const { OPENID } = cloud.getWXContext()
   const action = event && event.action
@@ -85,8 +103,27 @@ exports.main = async (event) => {
       const startTime = isImmediate ? now : String(event.startTime || now)
       const note = String(event.note || '').trim().slice(0, MAX_NOTE_LENGTH)
       const userSnap = await getUserSnapshot(OPENID)
+      const roomCode = await generateUniqueRoomCode()
+      let squadId = String(event.squadId || '').trim()
+      let squadName = ''
+
+      if (squadId) {
+        const [squadDoc, memberDoc] = await Promise.all([
+          getDocOrNull(db, 'squads', squadId),
+          getDocOrNull(db, 'squad_members', `${squadId}_${OPENID}`),
+        ])
+        if (!squadDoc || !memberDoc) {
+          return { ok: false, error: '你不在所选的小队中，请重新选择' }
+        }
+        squadName = String(squadDoc.name || '')
+      } else {
+        squadId = ''
+      }
 
       const roomData = {
+        roomCode,
+        squadId,
+        squadName,
         hostOpenid: OPENID,
         hostName: userSnap.nickName,
         gameName,

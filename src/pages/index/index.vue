@@ -33,6 +33,63 @@
       </view>
     </view>
 
+    <!-- 固定开黑小队栏 -->
+    <view class="squad-bar-wrap">
+      <view v-if="squads.length === 0" class="squad-empty-card card">
+        <view class="squad-empty-info">
+          <view class="squad-empty-title">固定开黑小队</view>
+          <view class="squad-empty-sub">加入一次后，朋友发车直接在这看到</view>
+        </view>
+        <view class="squad-empty-actions">
+          <button class="sq-btn sq-btn-light" @tap="openSquadModal('join')">输口令</button>
+          <button class="sq-btn sq-btn-dark" @tap="openSquadModal('create')">建小队</button>
+        </view>
+      </view>
+
+      <scroll-view v-else class="squad-scroll" scroll-x show-scrollbar="false">
+        <view class="squad-pills">
+          <view
+            class="squad-pill"
+            :class="{ 'squad-pill-active': !selectedSquadId }"
+            @tap="selectSquad('')"
+          >
+            全部
+          </view>
+          <view
+            v-for="sq in squads"
+            :key="sq._id"
+            class="squad-pill"
+            :class="{ 'squad-pill-active': selectedSquadId === sq._id }"
+            @tap="selectSquad(sq._id)"
+          >
+            {{ sq.name }}
+          </view>
+          <view class="squad-pill squad-pill-manage" @tap="openSquadModal('list')">
+            + 管理小队
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+
+    <!-- 输入房间号进房 -->
+    <view class="join-bar-wrap">
+      <view class="join-bar card">
+        <input
+          v-model="joinCode"
+          class="join-input"
+          type="number"
+          :maxlength="4"
+          confirm-type="go"
+          placeholder="输入 4 位房间号上车（如 8392）"
+          placeholder-class="join-placeholder"
+          @confirm="onJoinByCode"
+        />
+        <button class="join-btn" :disabled="joiningByCode" @tap="onJoinByCode">
+          {{ joiningByCode ? '查找中' : '进房' }}
+        </button>
+      </view>
+    </view>
+
     <!-- 列表区 -->
     <view class="list-wrap">
       <view v-if="loading && displayedRooms.length === 0" class="empty-card card">
@@ -67,6 +124,8 @@
               {{ statusLabel(item.room.status) }}
             </view>
             <view v-if="isHost(item.room)" class="host-pill">我发起</view>
+            <view v-if="item.room.squadName" class="squad-tag">{{ item.room.squadName }}</view>
+            <view v-if="item.room.roomCode" class="code-pill">#{{ item.room.roomCode }}</view>
           </view>
           <view v-if="item.myMember" class="my-state-pill" :class="`state-${item.myMember.state}`">
             {{ myStateText(item) }}
@@ -118,6 +177,15 @@
       :initial-avatar="user?.avatarUrl || ''"
       @saved="onProfileSaved"
     />
+
+    <SquadModal
+      v-model:visible="squadModalVisible"
+      :squads="squads"
+      :initial-tab="squadModalTab"
+      :user-nick-name="user?.nickName || ''"
+      @changed="onSquadChanged"
+      @require-profile="onSquadRequireProfile"
+    />
   </view>
 </template>
 
@@ -125,18 +193,25 @@
 import { computed, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import ProfileModal from '@/components/ProfileModal.vue'
+import SquadModal from '@/components/SquadModal.vue'
 import { MEMBER_STATE_LABEL_MAP, STATUS_LABEL_MAP } from '@/config/app'
 import { dataService, isMockMode } from '@/services/dataService'
-import type { Room, RoomWithMyState, UserProfile } from '@/types/squad'
+import type { Room, RoomWithMyState, Squad, UserProfile } from '@/types/squad'
 import { formatRoomTime } from '@/utils/time'
 
 const demoMode = isMockMode
 const user = ref<UserProfile | null>(null)
+const squads = ref<Squad[]>([])
+const selectedSquadId = ref('')
 const activeRooms = ref<RoomWithMyState[]>([])
 const historyRooms = ref<RoomWithMyState[]>([])
 const currentTab = ref<'active' | 'history'>('active')
 const loading = ref(false)
 const profileModalVisible = ref(false)
+const squadModalVisible = ref(false)
+const squadModalTab = ref<'list' | 'join' | 'create'>('list')
+const joinCode = ref('')
+const joiningByCode = ref(false)
 
 const displayedRooms = computed(() =>
   currentTab.value === 'active' ? activeRooms.value : historyRooms.value,
@@ -180,8 +255,16 @@ function progressPercent(room: Room): string {
 async function loadData() {
   loading.value = true
   try {
-    const [me, list] = await Promise.all([dataService.getCurrentUser(), dataService.listMyRooms()])
+    const [me, mySquads] = await Promise.all([
+      dataService.getCurrentUser(),
+      dataService.listMySquads(),
+    ])
     user.value = me
+    squads.value = mySquads
+    if (selectedSquadId.value && !mySquads.some((s) => s._id === selectedSquadId.value)) {
+      selectedSquadId.value = ''
+    }
+    const list = await dataService.listMyRooms(selectedSquadId.value || undefined)
     activeRooms.value = list.active
     historyRooms.value = list.history
   } catch (err) {
@@ -194,6 +277,41 @@ async function loadData() {
   }
 }
 
+async function selectSquad(squadId: string) {
+  if (selectedSquadId.value === squadId) return
+  selectedSquadId.value = squadId
+  loading.value = true
+  try {
+    const list = await dataService.listMyRooms(squadId || undefined)
+    activeRooms.value = list.active
+    historyRooms.value = list.history
+  } catch (err) {
+    uni.showToast({
+      title: err instanceof Error ? err.message : '筛选失败',
+      icon: 'none',
+    })
+  } finally {
+    loading.value = false
+  }
+}
+
+function openSquadModal(tab: 'list' | 'join' | 'create') {
+  squadModalTab.value = tab
+  squadModalVisible.value = true
+}
+
+function onSquadChanged(nextSquadId?: string) {
+  if (typeof nextSquadId === 'string') {
+    selectedSquadId.value = nextSquadId
+  }
+  loadData()
+}
+
+function onSquadRequireProfile() {
+  uni.showToast({ title: '请先设置开黑昵称', icon: 'none' })
+  profileModalVisible.value = true
+}
+
 onShow(() => {
   loadData()
 })
@@ -204,11 +322,38 @@ onPullDownRefresh(async () => {
 })
 
 function goCreate() {
-  uni.navigateTo({ url: '/pages/create/index' })
+  const query = selectedSquadId.value ? `?squadId=${selectedSquadId.value}` : ''
+  uni.navigateTo({ url: `/pages/create/index${query}` })
 }
 
 function goRoom(roomId: string) {
   uni.navigateTo({ url: `/pages/room/index?id=${roomId}` })
+}
+
+async function onJoinByCode() {
+  if (joiningByCode.value) return
+  const code = joinCode.value.trim()
+  if (!/^\d{4}$/.test(code)) {
+    uni.showToast({ title: '请输入 4 位数字房间号', icon: 'none' })
+    return
+  }
+  joiningByCode.value = true
+  try {
+    const found = await dataService.findRoomByCode(code)
+    if (!found) {
+      uni.showToast({ title: `未找到房间号 ${code}`, icon: 'none' })
+      return
+    }
+    joinCode.value = ''
+    goRoom(found._id)
+  } catch (err) {
+    uni.showToast({
+      title: err instanceof Error ? err.message : '查找房间失败',
+      icon: 'none',
+    })
+  } finally {
+    joiningByCode.value = false
+  }
 }
 
 function onProfileSaved(profile: UserProfile) {
@@ -335,8 +480,139 @@ function onTapDemoBadge() {
   font-weight: 700;
 }
 
+.squad-bar-wrap {
+  padding: 20rpx 28rpx 0;
+}
+
+.squad-empty-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 18rpx 22rpx;
+}
+
+.squad-empty-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.squad-empty-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e1b4b;
+}
+
+.squad-empty-sub {
+  margin-top: 2rpx;
+  font-size: 21rpx;
+  color: #6b7280;
+}
+
+.squad-empty-actions {
+  display: flex;
+  gap: 10rpx;
+  flex-shrink: 0;
+}
+
+.sq-btn {
+  height: 58rpx;
+  padding: 0 20rpx;
+  border-radius: 29rpx;
+  font-size: 23rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sq-btn-light {
+  background-color: #eef2ff;
+  color: #312e81;
+}
+
+.sq-btn-dark {
+  background-color: #1e1b4b;
+  color: #ffffff;
+}
+
+.squad-scroll {
+  width: 100%;
+  white-space: nowrap;
+}
+
+.squad-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 12rpx;
+  padding-bottom: 4rpx;
+}
+
+.squad-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 60rpx;
+  padding: 0 24rpx;
+  border-radius: 30rpx;
+  background-color: #ffffff;
+  color: #374151;
+  font-size: 24rpx;
+  font-weight: 600;
+  border: 2rpx solid #e5e7eb;
+  flex-shrink: 0;
+}
+
+.squad-pill-active {
+  background-color: #1e1b4b;
+  border-color: #1e1b4b;
+  color: #ffffff;
+}
+
+.squad-pill-manage {
+  background-color: #eef2ff;
+  border-color: #c7d2fe;
+  color: #4338ca;
+}
+
+.join-bar-wrap {
+  padding: 16rpx 28rpx 0;
+}
+
+.join-bar {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  padding: 14rpx 16rpx 14rpx 24rpx;
+}
+
+.join-input {
+  flex: 1;
+  height: 68rpx;
+  font-size: 28rpx;
+  color: #111827;
+}
+
+.join-placeholder {
+  color: #9ca3af;
+  font-size: 26rpx;
+}
+
+.join-btn {
+  flex-shrink: 0;
+  height: 68rpx;
+  padding: 0 32rpx;
+  border-radius: 34rpx;
+  background-color: #1e1b4b;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .list-wrap {
-  padding: 24rpx 28rpx;
+  padding: 20rpx 28rpx 24rpx;
   display: flex;
   flex-direction: column;
   gap: 22rpx;
@@ -433,6 +709,24 @@ function onTapDemoBadge() {
   border-radius: 10rpx;
   background-color: #fef3c7;
   color: #b45309;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.squad-tag {
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  background-color: #e0e7ff;
+  color: #3730a3;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.code-pill {
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  background-color: #f3f4f6;
+  color: #4b5563;
   font-size: 20rpx;
   font-weight: 600;
 }

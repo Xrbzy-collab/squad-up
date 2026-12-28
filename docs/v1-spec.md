@@ -41,7 +41,9 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 
 ### 2.3 房间详情页（核心页面）
 - **车队信息卡**：游戏名、开黑时间、人数进度（`joinedCount / maxPlayers`）、状态标签、备注、房主标识；房主可见「编辑」与「结束/解散」入口。
-- **微信群分享卡片（`onShareAppMessage`）**：
+- **首页支持 4 位房间号进房**：顶部输入 4 位房间号可直接进入对应房间（优先匹配进行中的房间）。
+- **微信群分享卡片（`onShareAppMessage`）+ 一键复制喊人邀请**：
+  - 房间页同时提供「复制喊人邀请」（含游戏、时间、人数、备注与 4 位房间号，免认证即可发群）和「微信转发」（完成 30 元/年微信认证后可用）。
   - 招人中：`【三角洲】今晚 21:00 · 2/3 差1人，Ready 了吗？`
   - 已满员：`【LOL】今晚 22:00 · 5/5 已满（可候补），Ready 了吗？`
   - 点名中：`【瓦】正在 Ready 点名！2/5 已就位，速来`
@@ -82,7 +84,7 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 
 ## 3. 微信云开发（CloudBase）数据结构设计
 
-共设计 **3 个集合**。
+共设计 **5 个集合**（V1 初期 3 个 + 固定开黑小队 2 个）。
 
 ### 3.1 `users`（用户资料与自定义游戏）
 | 字段 | 类型 | 说明 |
@@ -99,6 +101,9 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `_id` | string | 云数据库自动生成 ID |
+| `roomCode` | string | 4 位数字房间短码（如 `8392`），方便未认证时通过口令进房 |
+| `squadId` | string | 可选绑定的固定开黑小队 ID（未绑定为空串） |
+| `squadName` | string | 固定开黑小队名称快照（未绑定为空串） |
 | `hostOpenid` | string | 房主 `openid` |
 | `hostName` | string | 房主昵称快照（列表展示免联查） |
 | `gameName` | string | 游戏名称快照（如 `三角洲` / `LOL` / `瓦` / 自定义名） |
@@ -133,6 +138,27 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 
 - 建议索引：`roomId + state + joinedAt`、`openid + updatedAt`。
 
+### 3.4 `squads`（固定开黑小队）
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `_id` | string | 云数据库自动生成 ID |
+| `name` | string | 小队名称（≤ 16 字） |
+| `inviteCode` | string | 6 位数字入队口令（唯一） |
+| `ownerOpenid` | string | 队长 `openid` |
+| `ownerName` | string | 队长昵称快照 |
+| `memberCount` | number | 队员人数冗余计数 |
+| `createdAt` / `updatedAt` | date | 创建/更新时间 |
+
+### 3.5 `squad_members`（小队成员关系）
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `_id` | string | 复合主键 `${squadId}_${openid}` |
+| `squadId` | string | 小队 ID |
+| `openid` | string | 成员 `openid` |
+| `nickName` / `avatarUrl` | string | 昵称与头像快照 |
+| `role` | string | `owner` \| `member` |
+| `joinedAt` | date | 入队时间 |
+
 ---
 
 ## 4. 云函数接口设计
@@ -157,6 +183,14 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 - `confirmReady`：仅 `state === 'joined'` 且 `status === 'checking'` 的成员可调用，将本人 `readyRound` 置为当前 `rooms.readyCheckRound` 并记录 `readyAt`。
 - `updateRoom`：仅房主可调用，修改 `startTime`、`isImmediate`、`maxPlayers`、`note`。若调大 `maxPlayers`，在事务内按 `joinedAt` 升序自动将对应数量的 `waitlist` 成员提拔为 `joined` 并更新 `joinedCount`；暂不允许把 `maxPlayers` 调小到小于当前 `joinedCount`（提示先调整人员）。
 - `closeRoom`：仅房主可调用，将 `status` 更新为 `finished` 或 `cancelled`。
+
+### 4.3 `squadAction`
+通过 `event.action` 分发：
+- `listMySquads`：拉取当前用户加入的所有固定小队及队员列表。
+- `createSquad`：校验名称并生成唯一 6 位 `inviteCode`，创建小队及队长关系。
+- `joinByCode`：先按 `inviteCode` 查出 `squadId`，再在事务内用 `doc()` 写入 `squad_members` 并递增 `memberCount`。
+- `leaveSquad`：非队长退出小队并递减人数。
+- `dissolveSquad`：队长解散小队并清理小队成员关系。
 
 ---
 

@@ -1,0 +1,13 @@
+{
+  "name": "squadAction",
+  "version": "1.0.0",
+  "description": "Ready 了吗 - 固定开黑小队管理云函数",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "latest",
+    "sax": "1.8.1"
+  },
+  "overrides": {
+    "sax": "1.8.1"
+  }
+}

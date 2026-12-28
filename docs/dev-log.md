@@ -20,17 +20,28 @@
   - 完成 3 个核心页面：`pages/index/index`（我的车队）、`pages/create/index`（发起约局 + 自定义新游戏）、`pages/room/index`（分享卡片 + 三态表态/自动候补 + Ready 点名 + 房主管理）与 `components/ProfileModal.vue`
   - 编写 CloudBase 云函数：`cloudfunctions/userProfile` 与 `cloudfunctions/roomAction`
 
+- 确定后端走微信云开发免费体验版先行验证：填入 `AppID: wx47c387c3b12e3346` 与 `CLOUD_ENV_ID: squad-up-d7gogfu09d1d7c5b6`，`USE_MOCK = false`
+- 修复云开发 Node 16 环境 `145 code exit unexpected` 崩溃：升级 `wx-server-sdk` 至 `latest` 并通过 `dependencies`/`overrides` 锁定 `sax: 1.8.1`
+- 新增 **4 位数字房间号（`roomCode`）+ 首页输号进房 + 房间页一键复制喊人邀请**，兼容未完成微信认证时的真机邀请测试（同时保留「微信转发」按钮）
+- 实现 **方案 A：固定开黑小队（`squads` / `squad_members` + `squadAction` 云函数 + `SquadModal.vue`）**：
+  - 首页支持创建小队、输 6 位口令加入、按小队筛选车队；「全部」视图自动拉取所在小队的全部进行中车队
+  - 发车页支持选择绑定小队（默认沿用首页选中）；房间页与车队卡片展示所属小队标签
+  - 禁用 `manifest.json` 中微信开发者工具二次编译（`es6`/`postcss`/`minified`: `false`），避免热重载缓存错位
+
 ### 决策与踩坑
 - 仓库设为 `Private`，方便前期记录想法、试错与个人开发过程
 - `.gitignore` 已预设微信小程序与 Node/pnpm 常见忽略项（含 `project.private.config.json`、`miniprogram_npm/` 等）
 - 数据模型拆分 `rooms` 与 `room_members`（复合主键 `${roomId}_${openid}`）以防并发覆盖，并用 `readyCheckRound` 轮次号替代批量重置布尔值
 - CloudBase 事务 `db.runTransaction` 不支持 `.where().get()`，因此在 `rooms` 上增加 `waitlistOrder: string[]` FIFO 队列，确保候补自动顺位补位全部只走 `doc()` 操作
+- 微信云开发默认 Node 16 环境下，`wx-server-sdk@2.6.3` 间接拉取 `sax@2.0.1`（要求 Node ≥ 22）会在 `runtime.js` 启动阶段直接崩溃，锁定 `sax@1.8.1` 即可解决
+- 新注册未认证小程序无法使用 `open-type="share"` 转发卡片（需个人微信认证 30 元/年），先通过 4 位房间号 + 复制邀请文案跑通真机好友测试
 - Windows PowerShell 执行策略拦截 `pnpm.ps1`，本地命令统一使用 `pnpm.cmd`
 
 ### 下一步
-- 用微信开发者工具打开 `dist/build/mp-weixin` 验收演示模式界面与交互
-- 填写小程序 `AppID`、开通云开发环境、建集合并部署两个云函数
-- 切换 `USE_MOCK = false` 进行真机与好友群分享卡片联调
+- 新建云数据库集合 `squads`、`squad_members`，并部署 `squadAction` / `roomAction` / `userProfile` 三个云函数
+- 清缓存重新编译并上传体验版，与朋友真机测完固定小队自动可见、房间号进房、候补顺位与 Ready 点名
+- 按需决定是否开通个人微信认证（30 元/年）以解锁群转发卡片
+- 后续若朋友高频使用且云开发到期，再将后端迁移至自建服务器（Java + SQLite/MySQL）
 
 ---
 

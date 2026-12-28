@@ -1,4 +1,4 @@
-import type { Room } from '@/types/squad'
+import type { Room, Squad } from '@/types/squad'
 
 export function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n)
@@ -102,4 +102,23 @@ export function buildShareTitle(room: Room, readyCount = 0): string {
     return `【${room.gameName}】${timeText} · ${room.joinedCount}/${room.maxPlayers} 已满（可候补），Ready 了吗？`
   }
   return `【${room.gameName}】${timeText} · ${room.joinedCount}/${room.maxPlayers} 差${remain}人，Ready 了吗？`
+}
+
+export function buildInviteCopyText(room: Room, readyCount = 0): string {
+  const timeText = formatRoomTime(room.startTime, room.isImmediate)
+  const statusPart =
+    room.status === 'checking'
+      ? `正在 Ready 点名（${readyCount}/${room.joinedCount} 已就位）`
+      : room.maxPlayers - room.joinedCount <= 0
+        ? `${room.joinedCount}/${room.maxPlayers} 已满（可候补）`
+        : `${room.joinedCount}/${room.maxPlayers} 差${room.maxPlayers - room.joinedCount}人`
+  const notePart = room.note ? `\n备注：${room.note}` : ''
+  const actionPart = room.roomCode
+    ? `\n打开「Ready 了吗」输房间号 ${room.roomCode} 上车`
+    : `\n打开「Ready 了吗」即可查看并上车`
+  return `【${room.gameName}】${timeText} · ${statusPart}${notePart}${actionPart}`
+}
+
+export function buildSquadInviteText(squad: Squad): string {
+  return `来加入我的固定开黑小队「${squad.name}」！\n打开「Ready 了吗」→ 加入小队，输入 6 位口令 ${squad.inviteCode}\n以后队里谁发车，首页都能直接看到`
 }

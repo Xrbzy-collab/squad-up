@@ -6,12 +6,12 @@
   "versionCode": "100",
   "transformPx": false,
   "mp-weixin": {
-    "appid": "",
+    "appid": "wx47c387c3b12e3346",
     "setting": {
       "urlCheck": false,
-      "es6": true,
-      "postcss": true,
-      "minified": true
+      "es6": false,
+      "postcss": false,
+      "minified": false
     },
     "usingComponents": true
   },

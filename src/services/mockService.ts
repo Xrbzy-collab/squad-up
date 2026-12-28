@@ -4,6 +4,7 @@ import {
   MAX_NICKNAME_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_PLAYERS,
+  MAX_SQUAD_NAME_LENGTH,
   MIN_PLAYERS,
   PRESET_GAMES,
 } from '@/config/app'
@@ -11,11 +12,14 @@ import type {
   AddCustomGameInput,
   CreateRoomInput,
   CustomGame,
+  JoinSquadResult,
   Room,
   RoomDetail,
   RoomMember,
   RoomStatus,
   RoomWithMyState,
+  Squad,
+  SquadMember,
   UpdateProfileInput,
   UpdateRoomInput,
   UpdateStateInput,
@@ -23,11 +27,13 @@ import type {
   UserProfile,
 } from '@/types/squad'
 
-const STORAGE_KEY = 'ready_lema_mock_db_v1'
+const STORAGE_KEY = 'ready_lema_mock_db_v2'
 const MOCK_ME_OPENID = 'mock-me'
 
 interface MockDatabase {
   users: Record<string, UserProfile>
+  squads: Squad[]
+  squadMembers: SquadMember[]
   rooms: Room[]
   members: RoomMember[]
   seq: number
@@ -70,9 +76,73 @@ function makeSeedDb(): MockDatabase {
     updatedAt: minutesAgo(10),
   }
 
+  const squads: Squad[] = [
+    {
+      _id: 'squad-demo-1',
+      name: '猛攻小分队',
+      inviteCode: '668899',
+      ownerOpenid: MOCK_ME_OPENID,
+      ownerName: me.nickName,
+      memberCount: 5,
+      createdAt: minutesAgo(600),
+      updatedAt: minutesAgo(60),
+    },
+  ]
+
+  const squadMembers: SquadMember[] = [
+    {
+      _id: `squad-demo-1_${MOCK_ME_OPENID}`,
+      squadId: 'squad-demo-1',
+      openid: MOCK_ME_OPENID,
+      nickName: me.nickName,
+      avatarUrl: me.avatarUrl,
+      role: 'owner',
+      joinedAt: minutesAgo(600),
+    },
+    {
+      _id: 'squad-demo-1_mock-aze',
+      squadId: 'squad-demo-1',
+      openid: 'mock-aze',
+      nickName: '阿泽',
+      avatarUrl: '',
+      role: 'member',
+      joinedAt: minutesAgo(580),
+    },
+    {
+      _id: 'squad-demo-1_mock-xiaokai',
+      squadId: 'squad-demo-1',
+      openid: 'mock-xiaokai',
+      nickName: '小凯',
+      avatarUrl: '',
+      role: 'member',
+      joinedAt: minutesAgo(560),
+    },
+    {
+      _id: 'squad-demo-1_mock-laochen',
+      squadId: 'squad-demo-1',
+      openid: 'mock-laochen',
+      nickName: '老陈',
+      avatarUrl: '',
+      role: 'member',
+      joinedAt: minutesAgo(540),
+    },
+    {
+      _id: 'squad-demo-1_mock-ahao',
+      squadId: 'squad-demo-1',
+      openid: 'mock-ahao',
+      nickName: '阿豪',
+      avatarUrl: '',
+      role: 'member',
+      joinedAt: minutesAgo(520),
+    },
+  ]
+
   const rooms: Room[] = [
     {
       _id: 'room-delta-1',
+      roomCode: '2103',
+      squadId: 'squad-demo-1',
+      squadName: '猛攻小分队',
       hostOpenid: MOCK_ME_OPENID,
       hostName: me.nickName,
       gameName: '三角洲',
@@ -90,6 +160,9 @@ function makeSeedDb(): MockDatabase {
     },
     {
       _id: 'room-lol-1',
+      roomCode: '5501',
+      squadId: 'squad-demo-1',
+      squadName: '猛攻小分队',
       hostOpenid: 'mock-aze',
       hostName: '阿泽',
       gameName: 'LOL',
@@ -107,6 +180,9 @@ function makeSeedDb(): MockDatabase {
     },
     {
       _id: 'room-val-1',
+      roomCode: '8848',
+      squadId: 'squad-demo-1',
+      squadName: '猛攻小分队',
       hostOpenid: 'mock-xiaokai',
       hostName: '小凯',
       gameName: '瓦',
@@ -124,6 +200,9 @@ function makeSeedDb(): MockDatabase {
     },
     {
       _id: 'room-history-1',
+      roomCode: '1024',
+      squadId: 'squad-demo-1',
+      squadName: '猛攻小分队',
       hostOpenid: MOCK_ME_OPENID,
       hostName: me.nickName,
       gameName: '三角洲',
@@ -219,6 +298,8 @@ function makeSeedDb(): MockDatabase {
     users: {
       [MOCK_ME_OPENID]: me,
     },
+    squads,
+    squadMembers,
     rooms,
     members,
     seq: 100,
@@ -228,7 +309,14 @@ function makeSeedDb(): MockDatabase {
 function loadDb(): MockDatabase {
   try {
     const raw = uni.getStorageSync(STORAGE_KEY)
-    if (raw && typeof raw === 'object' && Array.isArray(raw.rooms) && Array.isArray(raw.members)) {
+    if (
+      raw &&
+      typeof raw === 'object' &&
+      Array.isArray(raw.rooms) &&
+      Array.isArray(raw.members) &&
+      Array.isArray(raw.squads) &&
+      Array.isArray(raw.squadMembers)
+    ) {
       return raw as MockDatabase
     }
   } catch {
@@ -404,7 +492,128 @@ export const mockService = {
     return clone(me)
   },
 
-  async listMyRooms(): Promise<{ active: RoomWithMyState[]; history: RoomWithMyState[] }> {
+  async listMySquads(): Promise<Squad[]> {
+    await delay(40)
+    const db = loadDb()
+    const myIds = new Set(
+      db.squadMembers.filter((m) => m.openid === MOCK_ME_OPENID).map((m) => m.squadId),
+    )
+    return db.squads
+      .filter((s) => myIds.has(s._id))
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+      .map((s) => {
+        const members = db.squadMembers
+          .filter((m) => m.squadId === s._id)
+          .sort((a, b) => new Date(a.joinedAt).getTime() - new Date(b.joinedAt).getTime())
+        const mine = members.find((m) => m.openid === MOCK_ME_OPENID)
+        return clone({
+          ...s,
+          memberCount: members.length,
+          myRole: mine?.role || (s.ownerOpenid === MOCK_ME_OPENID ? 'owner' : 'member'),
+          members,
+        })
+      })
+  },
+
+  async createSquad(name: string): Promise<Squad> {
+    await delay(60)
+    const cleanName = name.trim().slice(0, MAX_SQUAD_NAME_LENGTH)
+    if (!cleanName) throw new Error('请输入小队名称')
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    const now = new Date().toISOString()
+    db.seq += 1
+    const existingCodes = new Set(db.squads.map((s) => s.inviteCode))
+    let inviteCode = String(Math.floor(100000 + Math.random() * 900000))
+    for (let i = 0; i < 8 && existingCodes.has(inviteCode); i += 1) {
+      inviteCode = String(Math.floor(100000 + Math.random() * 900000))
+    }
+    const squad: Squad = {
+      _id: `squad-${Date.now()}-${db.seq}`,
+      name: cleanName,
+      inviteCode,
+      ownerOpenid: me._id,
+      ownerName: me.nickName,
+      memberCount: 1,
+      createdAt: now,
+      updatedAt: now,
+    }
+    const ownerMember: SquadMember = {
+      _id: `${squad._id}_${me._id}`,
+      squadId: squad._id,
+      openid: me._id,
+      nickName: me.nickName,
+      avatarUrl: me.avatarUrl,
+      role: 'owner',
+      joinedAt: now,
+    }
+    db.squads.push(squad)
+    db.squadMembers.push(ownerMember)
+    saveDb(db)
+    return clone({ ...squad, myRole: 'owner', members: [ownerMember] })
+  },
+
+  async joinSquadByCode(inviteCode: string): Promise<JoinSquadResult> {
+    await delay(60)
+    const code = inviteCode.trim()
+    if (!/^\d{6}$/.test(code)) throw new Error('请输入 6 位数字小队口令')
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    const squad = db.squads.find((s) => s.inviteCode === code)
+    if (!squad) throw new Error(`未找到口令为 ${code} 的小队`)
+    const exists = db.squadMembers.find((m) => m.squadId === squad._id && m.openid === me._id)
+    let alreadyMember = false
+    if (exists) {
+      alreadyMember = true
+    } else {
+      const now = new Date().toISOString()
+      db.squadMembers.push({
+        _id: `${squad._id}_${me._id}`,
+        squadId: squad._id,
+        openid: me._id,
+        nickName: me.nickName,
+        avatarUrl: me.avatarUrl,
+        role: 'member',
+        joinedAt: now,
+      })
+      squad.memberCount = db.squadMembers.filter((m) => m.squadId === squad._id).length
+      squad.updatedAt = now
+      saveDb(db)
+    }
+    const members = db.squadMembers.filter((m) => m.squadId === squad._id)
+    const mine = members.find((m) => m.openid === me._id)
+    return clone({
+      squad: { ...squad, myRole: mine?.role || 'member', memberCount: members.length, members },
+      alreadyMember,
+    })
+  },
+
+  async leaveSquad(squadId: string): Promise<void> {
+    await delay(50)
+    const db = loadDb()
+    const squad = db.squads.find((s) => s._id === squadId)
+    if (!squad) throw new Error('小队不存在或已解散')
+    if (squad.ownerOpenid === MOCK_ME_OPENID) throw new Error('队长不能直接退出，请使用解散小队')
+    db.squadMembers = db.squadMembers.filter(
+      (m) => !(m.squadId === squadId && m.openid === MOCK_ME_OPENID),
+    )
+    squad.memberCount = db.squadMembers.filter((m) => m.squadId === squadId).length
+    squad.updatedAt = new Date().toISOString()
+    saveDb(db)
+  },
+
+  async dissolveSquad(squadId: string): Promise<void> {
+    await delay(50)
+    const db = loadDb()
+    const squad = db.squads.find((s) => s._id === squadId)
+    if (!squad) throw new Error('小队不存在或已解散')
+    if (squad.ownerOpenid !== MOCK_ME_OPENID) throw new Error('仅队长可以解散小队')
+    db.squads = db.squads.filter((s) => s._id !== squadId)
+    db.squadMembers = db.squadMembers.filter((m) => m.squadId !== squadId)
+    saveDb(db)
+  },
+
+  async listMyRooms(squadId?: string): Promise<{ active: RoomWithMyState[]; history: RoomWithMyState[] }> {
     await delay(60)
     const db = loadDb()
     const myMemberMap = new Map<string, RoomMember>()
@@ -413,8 +622,18 @@ export const mockService = {
         myMemberMap.set(m.roomId, m)
       }
     }
+    const mySquadIds = new Set(
+      db.squadMembers.filter((m) => m.openid === MOCK_ME_OPENID).map((m) => m.squadId),
+    )
 
-    const mine = db.rooms.filter((r) => r.hostOpenid === MOCK_ME_OPENID || myMemberMap.has(r._id))
+    const mine = squadId
+      ? db.rooms.filter((r) => r.squadId === squadId)
+      : db.rooms.filter(
+          (r) =>
+            r.hostOpenid === MOCK_ME_OPENID ||
+            myMemberMap.has(r._id) ||
+            (r.squadId && mySquadIds.has(r.squadId) && (r.status === 'open' || r.status === 'checking')),
+        )
     const active: RoomWithMyState[] = []
     const history: RoomWithMyState[] = []
 
@@ -450,6 +669,19 @@ export const mockService = {
     }
   },
 
+  async findRoomByCode(code: string): Promise<Room | null> {
+    await delay(40)
+    const cleanCode = code.trim()
+    if (!/^\d{4}$/.test(cleanCode)) return null
+    const db = loadDb()
+    const matches = db.rooms
+      .filter((r) => r.roomCode === cleanCode)
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+    if (matches.length === 0) return null
+    const active = matches.find((r) => r.status === 'open' || r.status === 'checking')
+    return clone(active || matches[0])
+  },
+
   watchRoom(
     roomId: string,
     onChange: (detail: RoomDetail | null) => void,
@@ -483,9 +715,36 @@ export const mockService = {
     const now = new Date().toISOString()
     db.seq += 1
     const roomId = `room-${Date.now()}-${db.seq}`
+    const activeCodes = new Set(
+      db.rooms
+        .filter((r) => r.status === 'open' || r.status === 'checking')
+        .map((r) => r.roomCode),
+    )
+    let roomCode = String(Math.floor(1000 + Math.random() * 9000))
+    for (let i = 0; i < 8 && activeCodes.has(roomCode); i += 1) {
+      roomCode = String(Math.floor(1000 + Math.random() * 9000))
+    }
+
+    let squadId = (input.squadId || '').trim()
+    let squadName = ''
+    if (squadId) {
+      const squad = db.squads.find((s) => s._id === squadId)
+      const isMember = db.squadMembers.some(
+        (m) => m.squadId === squadId && m.openid === me._id,
+      )
+      if (!squad || !isMember) {
+        throw new Error('你不在所选的小队中，请重新选择')
+      }
+      squadName = squad.name
+    } else {
+      squadId = ''
+    }
 
     const room: Room = {
       _id: roomId,
+      roomCode,
+      squadId,
+      squadName,
       hostOpenid: me._id,
       hostName: me.nickName,
       gameName,

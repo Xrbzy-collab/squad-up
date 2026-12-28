@@ -82,6 +82,29 @@
       </view>
     </view>
 
+    <!-- 发到哪个小队 -->
+    <view v-if="squads.length > 0" class="section card">
+      <view class="section-title">发到哪个小队</view>
+      <view class="chip-grid">
+        <view
+          v-for="sq in squads"
+          :key="sq._id"
+          class="squad-select-chip"
+          :class="{ 'squad-select-chip-active': selectedSquadId === sq._id }"
+          @tap="selectedSquadId = sq._id"
+        >
+          {{ sq.name }}
+        </view>
+        <view
+          class="squad-select-chip"
+          :class="{ 'squad-select-chip-active': !selectedSquadId }"
+          @tap="selectedSquadId = ''"
+        >
+          不绑定小队
+        </view>
+      </view>
+    </view>
+
     <!-- 备注 -->
     <view class="section card">
       <view class="section-head">
@@ -166,7 +189,7 @@ import {
   QUICK_PLAYER_COUNTS,
 } from '@/config/app'
 import { dataService } from '@/services/dataService'
-import type { GameOption, UserProfile } from '@/types/squad'
+import type { GameOption, Squad, UserProfile } from '@/types/squad'
 import {
   buildQuickTimeOptions,
   formatDateInputValue,
@@ -179,6 +202,8 @@ const maxNoteLength = MAX_NOTE_LENGTH
 const maxGameNameLength = MAX_GAME_NAME_LENGTH
 
 const user = ref<UserProfile | null>(null)
+const squads = ref<Squad[]>([])
+const selectedSquadId = ref('')
 const selectedGameName = ref(PRESET_GAMES[0].name)
 const maxPlayers = ref(PRESET_GAMES[0].defaultSize)
 const quickTimeOptions = ref(buildQuickTimeOptions())
@@ -208,9 +233,20 @@ const allGames = computed<GameOption[]>(() => {
   return [...PRESET_GAMES, ...custom]
 })
 
-onLoad(async () => {
+onLoad(async (options) => {
+  const preSquadId = (options as Record<string, string | undefined>)?.squadId || ''
   try {
-    user.value = await dataService.getCurrentUser()
+    const [me, mySquads] = await Promise.all([
+      dataService.getCurrentUser(),
+      dataService.listMySquads(),
+    ])
+    user.value = me
+    squads.value = mySquads
+    if (preSquadId && mySquads.some((s) => s._id === preSquadId)) {
+      selectedSquadId.value = preSquadId
+    } else if (mySquads.length > 0) {
+      selectedSquadId.value = mySquads[0]._id
+    }
   } catch (err) {
     uni.showToast({
       title: err instanceof Error ? err.message : '用户信息加载失败',
@@ -323,6 +359,7 @@ async function onSubmit() {
       isImmediate,
       maxPlayers: maxPlayers.value,
       note: note.value,
+      squadId: selectedSquadId.value || undefined,
     })
     uni.redirectTo({ url: `/pages/room/index?id=${room._id}&justCreated=1` })
   } catch (err) {
@@ -501,6 +538,22 @@ function onProfileSaved(profile: UserProfile) {
   margin-left: 4rpx;
   font-size: 22rpx;
   opacity: 0.8;
+}
+
+.squad-select-chip {
+  padding: 14rpx 22rpx;
+  border-radius: 18rpx;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #374151;
+}
+
+.squad-select-chip-active {
+  background-color: #eef2ff;
+  border-color: #4338ca;
+  color: #312e81;
 }
 
 .note-counter {

@@ -91,6 +91,20 @@ exports.main = async (event) => {
       }
       await Promise.all(tasks)
 
+      // 同步更新固定小队里的本人快照（集合未创建时忽略，避免影响老环境）
+      try {
+        await Promise.all([
+          db.collection('squads').where({ ownerOpenid: OPENID }).update({
+            data: { ownerName: nickName, updatedAt: now },
+          }),
+          db.collection('squad_members').where({ openid: OPENID }).update({
+            data: { nickName, avatarUrl: nextDoc.avatarUrl },
+          }),
+        ])
+      } catch (syncErr) {
+        // ignore if squad collections are not created yet
+      }
+
       return { ok: true, data: { _id: OPENID, ...nextDoc } }
     }
 

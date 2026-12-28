@@ -2,11 +2,14 @@ import { CLOUD_ENV_ID } from '@/config/app'
 import type {
   AddCustomGameInput,
   CreateRoomInput,
+  JoinSquadResult,
   Room,
   RoomDetail,
   RoomMember,
   RoomStatus,
   RoomWithMyState,
+  Squad,
+  SquadMember,
   UpdateProfileInput,
   UpdateRoomInput,
   UpdateStateInput,
@@ -43,6 +46,9 @@ function normalizeDate(val: unknown): string {
 function normalizeRoom(raw: Record<string, any>): Room {
   return {
     _id: String(raw._id || ''),
+    roomCode: String(raw.roomCode || ''),
+    squadId: String(raw.squadId || ''),
+    squadName: String(raw.squadName || ''),
     hostOpenid: String(raw.hostOpenid || ''),
     hostName: String(raw.hostName || ''),
     gameName: String(raw.gameName || ''),
@@ -76,7 +82,37 @@ function normalizeMember(raw: Record<string, any>): RoomMember {
   }
 }
 
-async function callFn<T>(name: 'userProfile' | 'roomAction', data: Record<string, unknown>): Promise<T> {
+function normalizeSquadMember(raw: Record<string, any>): SquadMember {
+  return {
+    _id: String(raw._id || ''),
+    squadId: String(raw.squadId || ''),
+    openid: String(raw.openid || ''),
+    nickName: String(raw.nickName || ''),
+    avatarUrl: String(raw.avatarUrl || ''),
+    role: raw.role === 'owner' ? 'owner' : 'member',
+    joinedAt: normalizeDate(raw.joinedAt),
+  }
+}
+
+function normalizeSquad(raw: Record<string, any>): Squad {
+  return {
+    _id: String(raw._id || ''),
+    name: String(raw.name || ''),
+    inviteCode: String(raw.inviteCode || ''),
+    ownerOpenid: String(raw.ownerOpenid || ''),
+    ownerName: String(raw.ownerName || ''),
+    memberCount: Number(raw.memberCount || 0),
+    createdAt: normalizeDate(raw.createdAt),
+    updatedAt: normalizeDate(raw.updatedAt),
+    myRole: raw.myRole === 'owner' ? 'owner' : 'member',
+    members: Array.isArray(raw.members) ? raw.members.map(normalizeSquadMember) : [],
+  }
+}
+
+async function callFn<T>(
+  name: 'userProfile' | 'roomAction' | 'squadAction',
+  data: Record<string, unknown>,
+): Promise<T> {
   ensureInit()
   const res = await getCloud().callFunction({ name, data })
   const payload = res?.result as { ok?: boolean; data?: T; error?: string } | undefined
@@ -146,7 +182,46 @@ export const cloudService = {
     })
   },
 
-  async listMyRooms(): Promise<{ active: RoomWithMyState[]; history: RoomWithMyState[] }> {
+  async listMySquads(): Promise<Squad[]> {
+    try {
+      const list = await callFn<Record<string, any>[]>('squadAction', { action: 'listMySquads' })
+      return Array.isArray(list) ? list.map(normalizeSquad) : []
+    } catch {
+      return []
+    }
+  },
+
+  async createSquad(name: string): Promise<Squad> {
+    const raw = await callFn<Record<string, any>>('squadAction', {
+      action: 'createSquad',
+      name,
+    })
+    return normalizeSquad(raw)
+  },
+
+  async joinSquadByCode(inviteCode: string): Promise<JoinSquadResult> {
+    const raw = await callFn<{ squad: Record<string, any>; alreadyMember: boolean }>(
+      'squadAction',
+      {
+        action: 'joinByCode',
+        inviteCode,
+      },
+    )
+    return {
+      squad: normalizeSquad(raw.squad),
+      alreadyMember: Boolean(raw.alreadyMember),
+    }
+  },
+
+  async leaveSquad(squadId: string): Promise<void> {
+    await callFn('squadAction', { action: 'leaveSquad', squadId })
+  },
+
+  async dissolveSquad(squadId: string): Promise<void> {
+    await callFn('squadAction', { action: 'dissolveSquad', squadId })
+  },
+
+  async listMyRooms(squadId?: string): Promise<{ active: RoomWithMyState[]; history: RoomWithMyState[] }> {
     ensureInit()
     const me = await this.getCurrentUser()
     const db = getCloud().database()
@@ -154,7 +229,9 @@ export const cloudService = {
 
     const [memberRes, hostRes] = await Promise.all([
       db.collection('room_members').where({ openid: me._id }).orderBy('updatedAt', 'desc').limit(50).get(),
-      db.collection('rooms').where({ hostOpenid: me._id }).orderBy('updatedAt', 'desc').limit(50).get(),
+      squadId
+        ? db.collection('rooms').where({ squadId }).orderBy('updatedAt', 'desc').limit(50).get()
+        : db.collection('rooms').where({ hostOpenid: me._id }).orderBy('updatedAt', 'desc').limit(50).get(),
     ])
 
     const myMemberMap = new Map<string, RoomMember>()
@@ -163,7 +240,9 @@ export const cloudService = {
     for (const doc of memberRes.data || []) {
       const m = normalizeMember(doc)
       myMemberMap.set(m.roomId, m)
-      roomIdSet.add(m.roomId)
+      if (!squadId) {
+        roomIdSet.add(m.roomId)
+      }
     }
 
     const roomMap = new Map<string, Room>()
@@ -173,15 +252,46 @@ export const cloudService = {
       roomIdSet.add(r._id)
     }
 
-    const missingIds = Array.from(roomIdSet).filter((id) => !roomMap.has(id))
-    if (missingIds.length > 0) {
-      const extraRes = await db
-        .collection('rooms')
-        .where({ _id: _.in(missingIds.slice(0, 50)) })
-        .get()
-      for (const doc of extraRes.data || []) {
-        const r = normalizeRoom(doc)
-        roomMap.set(r._id, r)
+    // 「全部」视图下额外拉取我所在固定小队的进行中车队（集合未建时静默跳过）
+    if (!squadId) {
+      try {
+        const mySquadMembersRes = await db
+          .collection('squad_members')
+          .where({ openid: me._id })
+          .limit(50)
+          .get()
+        const mySquadIds = Array.from(
+          new Set((mySquadMembersRes.data || []).map((d: any) => String(d.squadId || '')).filter(Boolean)),
+        )
+        if (mySquadIds.length > 0) {
+          const squadRoomsRes = await db
+            .collection('rooms')
+            .where({
+              squadId: _.in(mySquadIds.slice(0, 50)),
+              status: _.in(['open', 'checking']),
+            })
+            .limit(50)
+            .get()
+          for (const doc of squadRoomsRes.data || []) {
+            const r = normalizeRoom(doc)
+            roomMap.set(r._id, r)
+            roomIdSet.add(r._id)
+          }
+        }
+      } catch {
+        // ignore if squad collections are not created yet
+      }
+
+      const missingIds = Array.from(roomIdSet).filter((id) => !roomMap.has(id))
+      if (missingIds.length > 0) {
+        const extraRes = await db
+          .collection('rooms')
+          .where({ _id: _.in(missingIds.slice(0, 50)) })
+          .get()
+        for (const doc of extraRes.data || []) {
+          const r = normalizeRoom(doc)
+          roomMap.set(r._id, r)
+        }
       }
     }
 
@@ -189,6 +299,7 @@ export const cloudService = {
     const history: RoomWithMyState[] = []
 
     roomMap.forEach((room) => {
+      if (squadId && room.squadId !== squadId) return
       const entry: RoomWithMyState = {
         room,
         myMember: myMemberMap.get(room._id) || null,
@@ -225,6 +336,23 @@ export const cloudService = {
     } catch {
       return null
     }
+  },
+
+  async findRoomByCode(code: string): Promise<Room | null> {
+    const cleanCode = code.trim()
+    if (!/^\d{4}$/.test(cleanCode)) return null
+    ensureInit()
+    const db = getCloud().database()
+    const res = await db
+      .collection('rooms')
+      .where({ roomCode: cleanCode })
+      .orderBy('createdAt', 'desc')
+      .limit(5)
+      .get()
+    const list = (res.data || []).map(normalizeRoom)
+    if (list.length === 0) return null
+    const active = list.find((r) => r.status === 'open' || r.status === 'checking')
+    return active || list[0]
   },
 
   watchRoom(

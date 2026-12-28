@@ -1,6 +1,35 @@
 export type RoomStatus = 'open' | 'checking' | 'finished' | 'cancelled'
 export type MemberState = 'joined' | 'waitlist' | 'maybe' | 'declined'
 export type ActionMemberState = MemberState | 'leave'
+export type SquadRole = 'owner' | 'member'
+
+export interface SquadMember {
+  _id: string
+  squadId: string
+  openid: string
+  nickName: string
+  avatarUrl: string
+  role: SquadRole
+  joinedAt: string
+}
+
+export interface Squad {
+  _id: string
+  name: string
+  inviteCode: string
+  ownerOpenid: string
+  ownerName: string
+  memberCount: number
+  createdAt: string
+  updatedAt: string
+  myRole?: SquadRole
+  members?: SquadMember[]
+}
+
+export interface JoinSquadResult {
+  squad: Squad
+  alreadyMember: boolean
+}
 
 export interface CustomGame {
   id: string
@@ -26,6 +55,9 @@ export interface UserProfile {
 
 export interface Room {
   _id: string
+  roomCode: string
+  squadId: string
+  squadName: string
   hostOpenid: string
   hostName: string
   gameName: string
@@ -72,6 +104,7 @@ export interface CreateRoomInput {
   isImmediate: boolean
   maxPlayers: number
   note: string
+  squadId?: string
 }
 
 export interface UpdateRoomInput {

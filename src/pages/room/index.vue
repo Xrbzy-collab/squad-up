@@ -12,13 +12,23 @@
     <template v-else>
       <!-- 刚发车提示 -->
       <view v-if="justCreated" class="just-created-tip">
-        车队已发好！快点下方「转发到微信群」喊朋友上车
+        {{
+          room.roomCode
+            ? `车队已发好！房间号 ${room.roomCode}，点「复制喊人邀请」粘到微信群喊人上车`
+            : '车队已发好！快点下方「复制喊人邀请」喊朋友上车'
+        }}
       </view>
 
       <!-- 车队信息主卡 -->
       <view class="hero-card">
         <view class="hero-top">
-          <view class="game-badge">{{ room.gameName }}</view>
+          <view class="hero-top-left">
+            <view class="game-badge">{{ room.gameName }}</view>
+            <view v-if="room.squadName" class="squad-badge">{{ room.squadName }}</view>
+            <view v-if="room.roomCode" class="room-code-pill" @tap="onCopyRoomCode">
+              房间号 {{ room.roomCode }}
+            </view>
+          </view>
           <view class="status-badge" :class="`status-${room.status}`">
             {{ statusLabel }}
           </view>
@@ -50,9 +60,14 @@
 
         <view v-if="room.note" class="hero-note">{{ room.note }}</view>
 
-        <button class="share-btn" open-type="share" @tap="onTapShareHint">
-          转发到微信群 · 喊人上车
-        </button>
+        <view class="invite-actions">
+          <button class="share-btn invite-copy-btn" @tap="onCopyInvite">
+            复制喊人邀请
+          </button>
+          <button class="share-btn invite-wx-btn" open-type="share" @tap="onTapShareHint">
+            微信转发
+          </button>
+        </view>
       </view>
 
       <!-- Ready 点名横幅 -->
@@ -347,6 +362,7 @@ import {
 import { dataService, isMockMode } from '@/services/dataService'
 import type { ActionMemberState, Room, RoomDetail, RoomMember, UserProfile } from '@/types/squad'
 import {
+  buildInviteCopyText,
   buildShareTitle,
   formatDateInputValue,
   formatRoomTime,
@@ -534,6 +550,26 @@ onShareAppMessage(() => {
     imageUrl: '/static/logo.png',
   }
 })
+
+function onCopyRoomCode() {
+  if (!room.value?.roomCode) return
+  uni.setClipboardData({
+    data: room.value.roomCode,
+    success: () => {
+      uni.showToast({ title: `已复制房间号 ${room.value!.roomCode}`, icon: 'success' })
+    },
+  })
+}
+
+function onCopyInvite() {
+  if (!room.value) return
+  uni.setClipboardData({
+    data: buildInviteCopyText(room.value, readyCount.value),
+    success: () => {
+      uni.showToast({ title: '已复制，去微信群粘贴吧', icon: 'success' })
+    },
+  })
+}
 
 function onTapShareHint() {
   // H5 / 演示环境提示
@@ -798,6 +834,33 @@ function goHome() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12rpx;
+}
+
+.hero-top-left {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.room-code-pill {
+  padding: 6rpx 16rpx;
+  border-radius: 14rpx;
+  background-color: rgba(255, 255, 255, 0.14);
+  border: 2rpx solid rgba(255, 255, 255, 0.28);
+  color: #e0e7ff;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.squad-badge {
+  padding: 6rpx 16rpx;
+  border-radius: 14rpx;
+  background-color: rgba(129, 140, 248, 0.28);
+  color: #e0e7ff;
+  font-size: 22rpx;
+  font-weight: 600;
 }
 
 .game-badge {
@@ -894,17 +957,33 @@ function goHome() {
   color: #eef2ff;
 }
 
-.share-btn {
+.invite-actions {
   margin-top: 24rpx;
+  display: flex;
+  gap: 16rpx;
+}
+
+.share-btn {
   height: 80rpx;
   border-radius: 40rpx;
-  background-color: #ffffff;
-  color: #1e1b4b;
   font-size: 28rpx;
   font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.invite-copy-btn {
+  flex: 1.4;
+  background-color: #ffffff;
+  color: #1e1b4b;
+}
+
+.invite-wx-btn {
+  flex: 1;
+  background-color: rgba(255, 255, 255, 0.18);
+  border: 2rpx solid rgba(255, 255, 255, 0.35);
+  color: #ffffff;
 }
 
 .ready-banner {

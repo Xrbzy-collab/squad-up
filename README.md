@@ -6,13 +6,14 @@
 
 - **前端**：uni-app（Vue 3 + TypeScript + Vite）
 - **后端**：微信云开发（CloudBase：`cloudfunctions/` + 云数据库 + 实时监听 `watch`）
-- **演示模式**：内置本地 Mock 数据层（`src/config/app.ts` 中 `USE_MOCK = true`），未开通云开发也可直接体验全流程
+- **演示模式**：内置本地 Mock 数据层（`src/config/app.ts` 中 `USE_MOCK` 控制，已接入 `squad-up-d7gogfu09d1d7c5b6`）
 
 ## V1 功能范围
 
 - **常用游戏 + 自定义添加**：内置 `三角洲`（3人）、`LOL`（5人）、`瓦`（5人），支持添加与删除个人新游戏
 - **发起开黑局**：快捷时间 / 自定义时间、2~5 人上限、备注
-- **微信群分享卡片**：动态显示当前游戏、时间与人数进度
+- **固定开黑小队（方案 A）**：建队/输 6 位口令加入一次，队里任何人发车都会直接出现在首页，支持多小队筛选
+- **4 位房间号 + 一键复制喊人邀请**：首页输 4 位房间号进房，房间页支持复制群邀请文案（未认证也可测）与微信群转发卡片
 - **三态表态 + 自动候补**：上车（满员自动候补、退坑自动顺位补位）/ 待定晚点 / 今晚鸽了
 - **临开局点名 Ready**：房主发起确认，已上车好友一键 `Ready!`
 - **房主管理**：重新发起点名、修改时间/人数/备注（扩编自动提拔候补）、结束/解散车队
@@ -24,7 +25,8 @@ squad-up/
 ├── assets/                   # 原始导出头像（avatar-144.png / avatar-512.png）
 ├── cloudfunctions/
 │   ├── userProfile/          # 用户资料与自定义游戏云函数
-│   └── roomAction/           # 房间事务、候补补位与 Ready 点名云函数
+│   ├── roomAction/           # 房间事务、候补补位、房间号与 Ready 点名云函数
+│   └── squadAction/          # 固定开黑小队创建/口令加入/退出/解散云函数
 ├── docs/
 │   ├── dev-log.md            # 开发记录与踩坑日志
 │   └── v1-spec.md            # V1 需求与云开发数据结构设计
@@ -67,10 +69,10 @@ pnpm.cmd run dev:h5
 
 1. 在 `src/manifest.json` 填入你的小程序 `appid`（`mp-weixin.appid`）。
 2. 在微信开发者工具中开通**云开发**并创建一个环境，复制环境 ID。
-3. 创建 3 个云数据库集合：`users`、`rooms`、`room_members`。
+3. 创建 5 个云数据库集合：`users`、`rooms`、`room_members`、`squads`、`squad_members`。
    - `users`：仅创建者/本人读写（写操作走云函数）。
-   - `rooms`、`room_members`：所有用户可读，仅服务端/云函数可写。
-4. 在微信开发者工具左侧 `cloudfunctions/` 下分别右键 `userProfile` 和 `roomAction`，选择 **上传并部署：云端安装依赖**。
+   - `rooms`、`room_members`、`squads`、`squad_members`：所有用户可读，仅创建者/云函数可写。
+4. 在微信开发者工具左侧 `cloudfunctions/` 下分别右键 `userProfile`、`roomAction` 和 `squadAction`，选择 **上传并部署：云端安装依赖**。
 5. 将 `src/config/app.ts` 中的 `USE_MOCK` 改为 `false`，并填入 `CLOUD_ENV_ID`，重新执行 `pnpm.cmd run dev:mp-weixin`。
 
 ## 文档

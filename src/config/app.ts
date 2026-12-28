@@ -5,13 +5,13 @@ import type { GameOption } from '@/types/squad'
  * - true：使用本地 Mock 数据（无需开通云开发即可完整体验所有流程）
  * - false：连接真实微信云开发（需先填写下方 CLOUD_ENV_ID 并部署云函数）
  */
-export const USE_MOCK = true
+export const USE_MOCK = false
 
 /**
  * 微信云开发环境 ID（在微信开发者工具 -> 云开发 -> 设置 中查看）
  * 当 USE_MOCK = false 时生效；留空则使用默认环境。
  */
-export const CLOUD_ENV_ID = ''
+export const CLOUD_ENV_ID = 'squad-up-d7gogfu09d1d7c5b6'
 
 export const MIN_PLAYERS = 2
 export const MAX_PLAYERS = 5
@@ -19,6 +19,7 @@ export const MAX_NOTE_LENGTH = 40
 export const MAX_MAYBE_NOTE_LENGTH = 20
 export const MAX_GAME_NAME_LENGTH = 12
 export const MAX_NICKNAME_LENGTH = 16
+export const MAX_SQUAD_NAME_LENGTH = 16
 
 export const PRESET_GAMES: GameOption[] = [
   { id: 'preset-delta', name: '三角洲', defaultSize: 3, isPreset: true },
