@@ -1,0 +1,106 @@
+export type RoomStatus = 'open' | 'checking' | 'finished' | 'cancelled'
+export type MemberState = 'joined' | 'waitlist' | 'maybe' | 'declined'
+export type ActionMemberState = MemberState | 'leave'
+
+export interface CustomGame {
+  id: string
+  name: string
+  defaultSize: number
+  createdAt: string
+}
+
+export interface GameOption {
+  id: string
+  name: string
+  defaultSize: number
+  isPreset: boolean
+}
+
+export interface UserProfile {
+  _id: string
+  nickName: string
+  avatarUrl: string
+  customGames: CustomGame[]
+  updatedAt: string
+}
+
+export interface Room {
+  _id: string
+  hostOpenid: string
+  hostName: string
+  gameName: string
+  startTime: string
+  isImmediate: boolean
+  maxPlayers: number
+  note: string
+  status: RoomStatus
+  readyCheckRound: number
+  readyCheckAt: string | null
+  joinedCount: number
+  waitlistOrder: string[]
+  createdAt: string
+  updatedAt: string
+}
+
+export interface RoomMember {
+  _id: string
+  roomId: string
+  openid: string
+  nickName: string
+  avatarUrl: string
+  state: MemberState
+  maybeNote: string
+  joinedAt: string
+  readyRound: number
+  readyAt: string | null
+  updatedAt: string
+}
+
+export interface RoomWithMyState {
+  room: Room
+  myMember: RoomMember | null
+}
+
+export interface RoomDetail {
+  room: Room
+  members: RoomMember[]
+}
+
+export interface CreateRoomInput {
+  gameName: string
+  startTime: string
+  isImmediate: boolean
+  maxPlayers: number
+  note: string
+}
+
+export interface UpdateRoomInput {
+  roomId: string
+  startTime: string
+  isImmediate: boolean
+  maxPlayers: number
+  note: string
+}
+
+export interface UpdateStateInput {
+  roomId: string
+  state: ActionMemberState
+  maybeNote?: string
+}
+
+export interface UpdateStateResult {
+  room: Room
+  member: RoomMember | null
+  promotedOpenid?: string | null
+  finalState: ActionMemberState
+}
+
+export interface UpdateProfileInput {
+  nickName: string
+  avatarUrl: string
+}
+
+export interface AddCustomGameInput {
+  name: string
+  defaultSize: number
+}

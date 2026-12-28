@@ -1,24 +1,79 @@
-# squad-up
+# Ready 了吗（squad-up）
 
 一个用于朋友之间约着打游戏的微信小程序，方便快速发起开黑局、统计人数与时间、减少群聊刷屏和反复确认。
 
-## 初步构想（MVP）
+## 技术栈
 
-- **发起开黑局**：填写游戏名称、开黑时间、人数上限与备注
-- **选择游戏与时间**：支持常用游戏预设与快捷时间选项
-- **好友一键上车 / 候补**：实时查看已上车名单，满员后支持候补排队
-- **微信分享邀请**：直接转发卡片到好友或游戏群，点击即可参团
+- **前端**：uni-app（Vue 3 + TypeScript + Vite）
+- **后端**：微信云开发（CloudBase：`cloudfunctions/` + 云数据库 + 实时监听 `watch`）
+- **演示模式**：内置本地 Mock 数据层（`src/config/app.ts` 中 `USE_MOCK = true`），未开通云开发也可直接体验全流程
+
+## V1 功能范围
+
+- **常用游戏 + 自定义添加**：内置 `三角洲`（3人）、`LOL`（5人）、`瓦`（5人），支持添加与删除个人新游戏
+- **发起开黑局**：快捷时间 / 自定义时间、2~5 人上限、备注
+- **微信群分享卡片**：动态显示当前游戏、时间与人数进度
+- **三态表态 + 自动候补**：上车（满员自动候补、退坑自动顺位补位）/ 待定晚点 / 今晚鸽了
+- **临开局点名 Ready**：房主发起确认，已上车好友一键 `Ready!`
+- **房主管理**：重新发起点名、修改时间/人数/备注（扩编自动提拔候补）、结束/解散车队
 
 ## 目录结构
 
 ```text
 squad-up/
+├── assets/                   # 原始导出头像（avatar-144.png / avatar-512.png）
+├── cloudfunctions/
+│   ├── userProfile/          # 用户资料与自定义游戏云函数
+│   └── roomAction/           # 房间事务、候补补位与 Ready 点名云函数
 ├── docs/
-│   └── dev-log.md   # 开发记录与踩坑日志
-├── .gitignore
-└── README.md
+│   ├── dev-log.md            # 开发记录与踩坑日志
+│   └── v1-spec.md            # V1 需求与云开发数据结构设计
+├── src/
+│   ├── components/           # 公共组件（ProfileModal）
+│   ├── config/               # 应用配置（USE_MOCK / CLOUD_ENV_ID / 预设游戏）
+│   ├── pages/                # 首页 / 发车页 / 房间详情页
+│   ├── services/             # dataService 抽象层（mockService + cloudService）
+│   ├── static/               # 小程序静态资源（logo.png）
+│   ├── types/                # TypeScript 类型定义
+│   └── utils/                # 时间格式化与分享标题工具
+├── package.json
+├── tsconfig.json
+└── vite.config.ts            # 构建 mp-weixin 时自动拷贝 cloudfunctions 并配置 cloudfunctionRoot
 ```
 
-## 开发记录
+## 本地运行与预览
 
-详见 [docs/dev-log.md](docs/dev-log.md)。
+```powershell
+# 1. 安装依赖（PowerShell 若禁用脚本，请用 pnpm.cmd）
+pnpm.cmd install
+
+# 2. 类型检查
+pnpm.cmd run type-check
+
+# 3. 编译微信小程序（开发热更新 / 生产构建）
+pnpm.cmd run dev:mp-weixin
+# 或
+pnpm.cmd run build:mp-weixin
+
+# 4. 可选：H5 浏览器快速预览
+pnpm.cmd run dev:h5
+```
+
+使用**微信开发者工具**导入编译输出目录：
+- 开发模式：`d:\squad-up\dist\dev\mp-weixin`
+- 生产构建：`d:\squad-up\dist\build\mp-weixin`
+
+## 切换到真实微信云开发
+
+1. 在 `src/manifest.json` 填入你的小程序 `appid`（`mp-weixin.appid`）。
+2. 在微信开发者工具中开通**云开发**并创建一个环境，复制环境 ID。
+3. 创建 3 个云数据库集合：`users`、`rooms`、`room_members`。
+   - `users`：仅创建者/本人读写（写操作走云函数）。
+   - `rooms`、`room_members`：所有用户可读，仅服务端/云函数可写。
+4. 在微信开发者工具左侧 `cloudfunctions/` 下分别右键 `userProfile` 和 `roomAction`，选择 **上传并部署：云端安装依赖**。
+5. 将 `src/config/app.ts` 中的 `USE_MOCK` 改为 `false`，并填入 `CLOUD_ENV_ID`，重新执行 `pnpm.cmd run dev:mp-weixin`。
+
+## 文档
+
+- V1 需求与云开发设计：[docs/v1-spec.md](docs/v1-spec.md)
+- 开发日志：[docs/dev-log.md](docs/dev-log.md)

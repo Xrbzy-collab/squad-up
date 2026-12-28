@@ -1,0 +1,742 @@
+import {
+  MAX_GAME_NAME_LENGTH,
+  MAX_MAYBE_NOTE_LENGTH,
+  MAX_NICKNAME_LENGTH,
+  MAX_NOTE_LENGTH,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
+  PRESET_GAMES,
+} from '@/config/app'
+import type {
+  AddCustomGameInput,
+  CreateRoomInput,
+  CustomGame,
+  Room,
+  RoomDetail,
+  RoomMember,
+  RoomStatus,
+  RoomWithMyState,
+  UpdateProfileInput,
+  UpdateRoomInput,
+  UpdateStateInput,
+  UpdateStateResult,
+  UserProfile,
+} from '@/types/squad'
+
+const STORAGE_KEY = 'ready_lema_mock_db_v1'
+const MOCK_ME_OPENID = 'mock-me'
+
+interface MockDatabase {
+  users: Record<string, UserProfile>
+  rooms: Room[]
+  members: RoomMember[]
+  seq: number
+}
+
+type RoomListener = (detail: RoomDetail | null) => void
+
+const roomListeners = new Map<string, Set<RoomListener>>()
+
+function makeSeedDb(): MockDatabase {
+  const now = new Date()
+  const tonightAt = (hour: number, minute = 0) => {
+    const d = new Date(now)
+    d.setHours(hour, minute, 0, 0)
+    if (d.getTime() < now.getTime() - 30 * 60 * 1000) {
+      d.setDate(d.getDate() + 1)
+    }
+    return d.toISOString()
+  }
+  const minutesAgo = (min: number) => new Date(now.getTime() - min * 60 * 1000).toISOString()
+  const yesterdayAt = (hour: number) => {
+    const d = new Date(now)
+    d.setDate(d.getDate() - 1)
+    d.setHours(hour, 0, 0, 0)
+    return d.toISOString()
+  }
+
+  const me: UserProfile = {
+    _id: MOCK_ME_OPENID,
+    nickName: '我（演示玩家）',
+    avatarUrl: '/static/logo.png',
+    customGames: [
+      {
+        id: 'cg-cs2',
+        name: 'CS2',
+        defaultSize: 5,
+        createdAt: minutesAgo(240),
+      },
+    ],
+    updatedAt: minutesAgo(10),
+  }
+
+  const rooms: Room[] = [
+    {
+      _id: 'room-delta-1',
+      hostOpenid: MOCK_ME_OPENID,
+      hostName: me.nickName,
+      gameName: '三角洲',
+      startTime: tonightAt(21, 0),
+      isImmediate: false,
+      maxPlayers: 3,
+      note: '机密摸金缺一个，稳健撤离不送装备',
+      status: 'open',
+      readyCheckRound: 0,
+      readyCheckAt: null,
+      joinedCount: 2,
+      waitlistOrder: [],
+      createdAt: minutesAgo(50),
+      updatedAt: minutesAgo(12),
+    },
+    {
+      _id: 'room-lol-1',
+      hostOpenid: 'mock-aze',
+      hostName: '阿泽',
+      gameName: 'LOL',
+      startTime: tonightAt(22, 0),
+      isImmediate: false,
+      maxPlayers: 5,
+      note: '大乱斗连胜局，先到先得可候补',
+      status: 'open',
+      readyCheckRound: 0,
+      readyCheckAt: null,
+      joinedCount: 5,
+      waitlistOrder: ['mock-dafei'],
+      createdAt: minutesAgo(90),
+      updatedAt: minutesAgo(5),
+    },
+    {
+      _id: 'room-val-1',
+      hostOpenid: 'mock-xiaokai',
+      hostName: '小凯',
+      gameName: '瓦',
+      startTime: now.toISOString(),
+      isImmediate: true,
+      maxPlayers: 5,
+      note: '排位冲分，缺烟位可补',
+      status: 'checking',
+      readyCheckRound: 1,
+      readyCheckAt: minutesAgo(3),
+      joinedCount: 3,
+      waitlistOrder: [],
+      createdAt: minutesAgo(30),
+      updatedAt: minutesAgo(3),
+    },
+    {
+      _id: 'room-history-1',
+      hostOpenid: MOCK_ME_OPENID,
+      hostName: me.nickName,
+      gameName: '三角洲',
+      startTime: yesterdayAt(21),
+      isImmediate: false,
+      maxPlayers: 3,
+      note: '昨晚爽吃一把百万撤离',
+      status: 'finished',
+      readyCheckRound: 1,
+      readyCheckAt: yesterdayAt(21),
+      joinedCount: 3,
+      waitlistOrder: [],
+      createdAt: yesterdayAt(19),
+      updatedAt: yesterdayAt(23),
+    },
+  ]
+
+  const member = (
+    roomId: string,
+    openid: string,
+    nickName: string,
+    state: RoomMember['state'],
+    joinedAgoMin: number,
+    options?: { maybeNote?: string; readyRound?: number; readyAt?: string | null; avatarUrl?: string },
+  ): RoomMember => ({
+    _id: `${roomId}_${openid}`,
+    roomId,
+    openid,
+    nickName,
+    avatarUrl: options?.avatarUrl || '',
+    state,
+    maybeNote: options?.maybeNote || '',
+    joinedAt: minutesAgo(joinedAgoMin),
+    readyRound: options?.readyRound || 0,
+    readyAt: options?.readyAt || null,
+    updatedAt: minutesAgo(Math.max(1, joinedAgoMin - 1)),
+  })
+
+  const members: RoomMember[] = [
+    // room-delta-1 (2/3 招人中)
+    member('room-delta-1', MOCK_ME_OPENID, me.nickName, 'joined', 50, {
+      avatarUrl: me.avatarUrl,
+    }),
+    member('room-delta-1', 'mock-aze', '阿泽', 'joined', 32),
+    member('room-delta-1', 'mock-laochen', '老陈', 'maybe', 18, {
+      maybeNote: '21:30 下班到家',
+    }),
+    member('room-delta-1', 'mock-ahao', '阿豪', 'declined', 12),
+
+    // room-lol-1 (5/5 满员 + 候补 1)
+    member('room-lol-1', 'mock-aze', '阿泽', 'joined', 90),
+    member('room-lol-1', 'mock-xiaokai', '小凯', 'joined', 80),
+    member('room-lol-1', MOCK_ME_OPENID, me.nickName, 'joined', 66, {
+      avatarUrl: me.avatarUrl,
+    }),
+    member('room-lol-1', 'mock-laochen', '老陈', 'joined', 40),
+    member('room-lol-1', 'mock-ahao', '阿豪', 'joined', 25),
+    member('room-lol-1', 'mock-dafei', '大飞', 'waitlist', 10),
+
+    // room-val-1 (Ready 点名中，我还没点 Ready)
+    member('room-val-1', 'mock-xiaokai', '小凯', 'joined', 30, {
+      readyRound: 1,
+      readyAt: minutesAgo(3),
+    }),
+    member('room-val-1', 'mock-ahao', '阿豪', 'joined', 24, {
+      readyRound: 1,
+      readyAt: minutesAgo(2),
+    }),
+    member('room-val-1', MOCK_ME_OPENID, me.nickName, 'joined', 15, {
+      avatarUrl: me.avatarUrl,
+    }),
+    member('room-val-1', 'mock-dafei', '大飞', 'maybe', 9, {
+      maybeNote: '刚吃完饭，开一局就来',
+    }),
+
+    // room-history-1 (已结束)
+    member('room-history-1', MOCK_ME_OPENID, me.nickName, 'joined', 1600, {
+      readyRound: 1,
+      readyAt: yesterdayAt(21),
+      avatarUrl: me.avatarUrl,
+    }),
+    member('room-history-1', 'mock-aze', '阿泽', 'joined', 1590, {
+      readyRound: 1,
+      readyAt: yesterdayAt(21),
+    }),
+    member('room-history-1', 'mock-xiaokai', '小凯', 'joined', 1580, {
+      readyRound: 1,
+      readyAt: yesterdayAt(21),
+    }),
+  ]
+
+  return {
+    users: {
+      [MOCK_ME_OPENID]: me,
+    },
+    rooms,
+    members,
+    seq: 100,
+  }
+}
+
+function loadDb(): MockDatabase {
+  try {
+    const raw = uni.getStorageSync(STORAGE_KEY)
+    if (raw && typeof raw === 'object' && Array.isArray(raw.rooms) && Array.isArray(raw.members)) {
+      return raw as MockDatabase
+    }
+  } catch {
+    // ignore storage read errors
+  }
+  const seed = makeSeedDb()
+  saveDb(seed)
+  return seed
+}
+
+function saveDb(db: MockDatabase) {
+  try {
+    uni.setStorageSync(STORAGE_KEY, db)
+  } catch {
+    // ignore storage write errors
+  }
+}
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function getOrCreateMe(db: MockDatabase): UserProfile {
+  let me = db.users[MOCK_ME_OPENID]
+  if (!me) {
+    me = {
+      _id: MOCK_ME_OPENID,
+      nickName: '我（演示玩家）',
+      avatarUrl: '/static/logo.png',
+      customGames: [],
+      updatedAt: new Date().toISOString(),
+    }
+    db.users[MOCK_ME_OPENID] = me
+    saveDb(db)
+  }
+  return me
+}
+
+function notifyRoom(db: MockDatabase, roomId: string) {
+  const listeners = roomListeners.get(roomId)
+  if (!listeners || listeners.size === 0) return
+  const room = db.rooms.find((r) => r._id === roomId) || null
+  const detail: RoomDetail | null = room
+    ? {
+        room: clone(room),
+        members: clone(db.members.filter((m) => m.roomId === roomId)),
+      }
+    : null
+  listeners.forEach((cb) => cb(detail))
+}
+
+function promoteWaitlist(db: MockDatabase, room: Room): string | null {
+  let firstPromoted: string | null = null
+  const remaining: string[] = []
+  let changed = false
+
+  for (const openid of room.waitlistOrder) {
+    const member = db.members.find(
+      (m) => m.roomId === room._id && m.openid === openid && m.state === 'waitlist',
+    )
+    if (!member) {
+      changed = true
+      continue
+    }
+    if (room.joinedCount < room.maxPlayers) {
+      member.state = 'joined'
+      member.updatedAt = new Date().toISOString()
+      room.joinedCount += 1
+      if (!firstPromoted) firstPromoted = openid
+      changed = true
+    } else {
+      remaining.push(openid)
+    }
+  }
+
+  if (changed) {
+    room.waitlistOrder = remaining
+  }
+  return firstPromoted
+}
+
+function delay(ms = 80): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export const mockService = {
+  init(): void {
+    loadDb()
+  },
+
+  async resetDemoData(): Promise<void> {
+    const seed = makeSeedDb()
+    saveDb(seed)
+    roomListeners.forEach((_, roomId) => notifyRoom(seed, roomId))
+  },
+
+  async getCurrentUser(): Promise<UserProfile> {
+    await delay(30)
+    const db = loadDb()
+    return clone(getOrCreateMe(db))
+  },
+
+  async updateProfile(input: UpdateProfileInput): Promise<UserProfile> {
+    await delay(60)
+    const nickName = input.nickName.trim().slice(0, MAX_NICKNAME_LENGTH)
+    if (!nickName) {
+      throw new Error('请输入昵称')
+    }
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    const now = new Date().toISOString()
+    me.nickName = nickName
+    me.avatarUrl = input.avatarUrl || me.avatarUrl
+    me.updatedAt = now
+
+    // 同步更新未结束房间里的本人快照
+    const activeIds = new Set(
+      db.rooms.filter((r) => r.status === 'open' || r.status === 'checking').map((r) => r._id),
+    )
+    for (const room of db.rooms) {
+      if (activeIds.has(room._id) && room.hostOpenid === MOCK_ME_OPENID) {
+        room.hostName = nickName
+        room.updatedAt = now
+      }
+    }
+    for (const m of db.members) {
+      if (activeIds.has(m.roomId) && m.openid === MOCK_ME_OPENID) {
+        m.nickName = nickName
+        m.avatarUrl = me.avatarUrl
+        m.updatedAt = now
+      }
+    }
+    saveDb(db)
+    activeIds.forEach((id) => notifyRoom(db, id))
+    return clone(me)
+  },
+
+  async addCustomGame(input: AddCustomGameInput): Promise<UserProfile> {
+    await delay(60)
+    const name = input.name.trim().slice(0, MAX_GAME_NAME_LENGTH)
+    if (!name) {
+      throw new Error('请输入游戏名称')
+    }
+    const defaultSize = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(input.defaultSize)))
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    const exists =
+      PRESET_GAMES.some((g) => g.name.toLowerCase() === name.toLowerCase()) ||
+      me.customGames.some((g) => g.name.toLowerCase() === name.toLowerCase())
+    if (exists) {
+      throw new Error(`「${name}」已在列表中`)
+    }
+    db.seq += 1
+    const game: CustomGame = {
+      id: `cg-${Date.now()}-${db.seq}`,
+      name,
+      defaultSize,
+      createdAt: new Date().toISOString(),
+    }
+    me.customGames.push(game)
+    me.updatedAt = new Date().toISOString()
+    saveDb(db)
+    return clone(me)
+  },
+
+  async removeCustomGame(gameId: string): Promise<UserProfile> {
+    await delay(40)
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    me.customGames = me.customGames.filter((g) => g.id !== gameId)
+    me.updatedAt = new Date().toISOString()
+    saveDb(db)
+    return clone(me)
+  },
+
+  async listMyRooms(): Promise<{ active: RoomWithMyState[]; history: RoomWithMyState[] }> {
+    await delay(60)
+    const db = loadDb()
+    const myMemberMap = new Map<string, RoomMember>()
+    for (const m of db.members) {
+      if (m.openid === MOCK_ME_OPENID) {
+        myMemberMap.set(m.roomId, m)
+      }
+    }
+
+    const mine = db.rooms.filter((r) => r.hostOpenid === MOCK_ME_OPENID || myMemberMap.has(r._id))
+    const active: RoomWithMyState[] = []
+    const history: RoomWithMyState[] = []
+
+    for (const room of mine) {
+      const entry: RoomWithMyState = {
+        room: clone(room),
+        myMember: myMemberMap.get(room._id) ? clone(myMemberMap.get(room._id)!) : null,
+      }
+      if (room.status === 'open' || room.status === 'checking') {
+        active.push(entry)
+      } else {
+        history.push(entry)
+      }
+    }
+
+    active.sort((a, b) => {
+      if (a.room.isImmediate !== b.room.isImmediate) return a.room.isImmediate ? -1 : 1
+      return new Date(a.room.startTime).getTime() - new Date(b.room.startTime).getTime()
+    })
+    history.sort((a, b) => new Date(b.room.updatedAt).getTime() - new Date(a.room.updatedAt).getTime())
+
+    return { active, history: history.slice(0, 20) }
+  },
+
+  async getRoomDetail(roomId: string): Promise<RoomDetail | null> {
+    await delay(40)
+    const db = loadDb()
+    const room = db.rooms.find((r) => r._id === roomId)
+    if (!room) return null
+    return {
+      room: clone(room),
+      members: clone(db.members.filter((m) => m.roomId === roomId)),
+    }
+  },
+
+  watchRoom(
+    roomId: string,
+    onChange: (detail: RoomDetail | null) => void,
+    _onError?: (err: unknown) => void,
+  ): () => void {
+    let set = roomListeners.get(roomId)
+    if (!set) {
+      set = new Set()
+      roomListeners.set(roomId, set)
+    }
+    set.add(onChange)
+    return () => {
+      const target = roomListeners.get(roomId)
+      if (!target) return
+      target.delete(onChange)
+      if (target.size === 0) roomListeners.delete(roomId)
+    }
+  },
+
+  async createRoom(input: CreateRoomInput): Promise<Room> {
+    await delay(80)
+    const gameName = input.gameName.trim()
+    if (!gameName) throw new Error('请选择或添加游戏')
+    const maxPlayers = Math.round(input.maxPlayers)
+    if (maxPlayers < MIN_PLAYERS || maxPlayers > MAX_PLAYERS) {
+      throw new Error(`人数上限需在 ${MIN_PLAYERS}~${MAX_PLAYERS} 人之间`)
+    }
+
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    const now = new Date().toISOString()
+    db.seq += 1
+    const roomId = `room-${Date.now()}-${db.seq}`
+
+    const room: Room = {
+      _id: roomId,
+      hostOpenid: me._id,
+      hostName: me.nickName,
+      gameName,
+      startTime: input.isImmediate ? now : input.startTime,
+      isImmediate: input.isImmediate,
+      maxPlayers,
+      note: input.note.trim().slice(0, MAX_NOTE_LENGTH),
+      status: 'open',
+      readyCheckRound: 0,
+      readyCheckAt: null,
+      joinedCount: 1,
+      waitlistOrder: [],
+      createdAt: now,
+      updatedAt: now,
+    }
+
+    const hostMember: RoomMember = {
+      _id: `${roomId}_${me._id}`,
+      roomId,
+      openid: me._id,
+      nickName: me.nickName,
+      avatarUrl: me.avatarUrl,
+      state: 'joined',
+      maybeNote: '',
+      joinedAt: now,
+      readyRound: 0,
+      readyAt: null,
+      updatedAt: now,
+    }
+
+    db.rooms.unshift(room)
+    db.members.push(hostMember)
+    saveDb(db)
+    return clone(room)
+  },
+
+  async updateState(input: UpdateStateInput): Promise<UpdateStateResult> {
+    await delay(70)
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    const room = db.rooms.find((r) => r._id === input.roomId)
+    if (!room) throw new Error('房间不存在或已被删除')
+    if (room.status === 'finished' || room.status === 'cancelled') {
+      throw new Error('该车队已结束，无法修改状态')
+    }
+
+    const now = new Date().toISOString()
+    const isHost = room.hostOpenid === me._id
+    const idx = db.members.findIndex((m) => m.roomId === room._id && m.openid === me._id)
+    const existing = idx >= 0 ? db.members[idx] : null
+    const prevState = existing?.state || null
+    let promotedOpenid: string | null = null
+    let finalState = input.state
+    let resultMember: RoomMember | null = null
+
+    if (isHost && (input.state === 'declined' || input.state === 'leave')) {
+      throw new Error('房主请使用下方「结束」或「解散」管理车队')
+    }
+
+    if (input.state === 'leave') {
+      if (existing) {
+        db.members.splice(idx, 1)
+        if (prevState === 'joined') {
+          room.joinedCount = Math.max(0, room.joinedCount - 1)
+          promotedOpenid = promoteWaitlist(db, room)
+        } else if (prevState === 'waitlist') {
+          room.waitlistOrder = room.waitlistOrder.filter((id) => id !== me._id)
+        }
+      }
+      resultMember = null
+    } else if (input.state === 'joined') {
+      if (existing && (prevState === 'joined' || prevState === 'waitlist')) {
+        finalState = prevState
+        resultMember = existing
+      } else {
+        const nextState = room.joinedCount < room.maxPlayers ? 'joined' : 'waitlist'
+        finalState = nextState
+        if (existing) {
+          existing.state = nextState
+          existing.maybeNote = ''
+          existing.nickName = me.nickName
+          existing.avatarUrl = me.avatarUrl
+          existing.joinedAt = now
+          existing.updatedAt = now
+          resultMember = existing
+        } else {
+          const created: RoomMember = {
+            _id: `${room._id}_${me._id}`,
+            roomId: room._id,
+            openid: me._id,
+            nickName: me.nickName,
+            avatarUrl: me.avatarUrl,
+            state: nextState,
+            maybeNote: '',
+            joinedAt: now,
+            readyRound: 0,
+            readyAt: null,
+            updatedAt: now,
+          }
+          db.members.push(created)
+          resultMember = created
+        }
+        if (nextState === 'joined') {
+          room.joinedCount += 1
+        } else {
+          room.waitlistOrder = [...room.waitlistOrder.filter((id) => id !== me._id), me._id]
+        }
+      }
+    } else {
+      // maybe or declined
+      const maybeNote =
+        input.state === 'maybe' ? (input.maybeNote || '').trim().slice(0, MAX_MAYBE_NOTE_LENGTH) : ''
+      if (existing) {
+        existing.state = input.state
+        existing.maybeNote = maybeNote
+        existing.nickName = me.nickName
+        existing.avatarUrl = me.avatarUrl
+        existing.updatedAt = now
+        resultMember = existing
+      } else {
+        const created: RoomMember = {
+          _id: `${room._id}_${me._id}`,
+          roomId: room._id,
+          openid: me._id,
+          nickName: me.nickName,
+          avatarUrl: me.avatarUrl,
+          state: input.state,
+          maybeNote,
+          joinedAt: now,
+          readyRound: 0,
+          readyAt: null,
+          updatedAt: now,
+        }
+        db.members.push(created)
+        resultMember = created
+      }
+      if (prevState === 'joined') {
+        room.joinedCount = Math.max(0, room.joinedCount - 1)
+        promotedOpenid = promoteWaitlist(db, room)
+      } else if (prevState === 'waitlist') {
+        room.waitlistOrder = room.waitlistOrder.filter((id) => id !== me._id)
+      }
+    }
+
+    room.updatedAt = now
+    saveDb(db)
+    notifyRoom(db, room._id)
+
+    return {
+      room: clone(room),
+      member: resultMember ? clone(resultMember) : null,
+      promotedOpenid,
+      finalState,
+    }
+  },
+
+  async startReadyCheck(roomId: string): Promise<RoomDetail> {
+    await delay(70)
+    const db = loadDb()
+    const room = db.rooms.find((r) => r._id === roomId)
+    if (!room) throw new Error('房间不存在')
+    if (room.hostOpenid !== MOCK_ME_OPENID) throw new Error('仅房主可以发起 Ready 点名')
+    if (room.status !== 'open' && room.status !== 'checking') {
+      throw new Error('该车队已结束，无法发起点名')
+    }
+    const now = new Date().toISOString()
+    room.readyCheckRound += 1
+    room.status = 'checking'
+    room.readyCheckAt = now
+    room.updatedAt = now
+
+    const hostMember = db.members.find(
+      (m) => m.roomId === roomId && m.openid === MOCK_ME_OPENID && m.state === 'joined',
+    )
+    if (hostMember) {
+      hostMember.readyRound = room.readyCheckRound
+      hostMember.readyAt = now
+      hostMember.updatedAt = now
+    }
+
+    saveDb(db)
+    notifyRoom(db, roomId)
+    return {
+      room: clone(room),
+      members: clone(db.members.filter((m) => m.roomId === roomId)),
+    }
+  },
+
+  async confirmReady(roomId: string): Promise<RoomMember> {
+    await delay(60)
+    const db = loadDb()
+    const room = db.rooms.find((r) => r._id === roomId)
+    if (!room) throw new Error('房间不存在')
+    if (room.status !== 'checking') throw new Error('当前未在 Ready 点名中')
+    const member = db.members.find(
+      (m) => m.roomId === roomId && m.openid === MOCK_ME_OPENID && m.state === 'joined',
+    )
+    if (!member) throw new Error('仅正式上车的成员可以确认 Ready')
+    const now = new Date().toISOString()
+    member.readyRound = room.readyCheckRound
+    member.readyAt = now
+    member.updatedAt = now
+    room.updatedAt = now
+    saveDb(db)
+    notifyRoom(db, roomId)
+    return clone(member)
+  },
+
+  async updateRoom(input: UpdateRoomInput): Promise<RoomDetail> {
+    await delay(70)
+    const db = loadDb()
+    const room = db.rooms.find((r) => r._id === input.roomId)
+    if (!room) throw new Error('房间不存在')
+    if (room.hostOpenid !== MOCK_ME_OPENID) throw new Error('仅房主可以修改车队信息')
+    if (room.status === 'finished' || room.status === 'cancelled') {
+      throw new Error('已结束的车队不能修改')
+    }
+    const maxPlayers = Math.round(input.maxPlayers)
+    if (maxPlayers < MIN_PLAYERS || maxPlayers > MAX_PLAYERS) {
+      throw new Error(`人数上限需在 ${MIN_PLAYERS}~${MAX_PLAYERS} 人之间`)
+    }
+    if (maxPlayers < room.joinedCount) {
+      throw new Error(`当前已有 ${room.joinedCount} 人上车，人数上限不能小于 ${room.joinedCount}`)
+    }
+
+    const now = new Date().toISOString()
+    room.startTime = input.isImmediate ? now : input.startTime
+    room.isImmediate = input.isImmediate
+    room.maxPlayers = maxPlayers
+    room.note = input.note.trim().slice(0, MAX_NOTE_LENGTH)
+    promoteWaitlist(db, room)
+    room.updatedAt = now
+    saveDb(db)
+    notifyRoom(db, room._id)
+
+    return {
+      room: clone(room),
+      members: clone(db.members.filter((m) => m.roomId === room._id)),
+    }
+  },
+
+  async closeRoom(roomId: string, status: Extract<RoomStatus, 'finished' | 'cancelled'>): Promise<Room> {
+    await delay(60)
+    const db = loadDb()
+    const room = db.rooms.find((r) => r._id === roomId)
+    if (!room) throw new Error('房间不存在')
+    if (room.hostOpenid !== MOCK_ME_OPENID) throw new Error('仅房主可以结束或解散车队')
+    room.status = status
+    room.updatedAt = new Date().toISOString()
+    saveDb(db)
+    notifyRoom(db, roomId)
+    return clone(room)
+  },
+}
