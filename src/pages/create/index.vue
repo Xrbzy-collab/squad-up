@@ -66,25 +66,53 @@
       </view>
 
       <!-- 开黑前微信提醒 -->
-      <view v-if="selectedTimeKey !== 'now'" class="remind-row">
-        <view class="remind-label">开黑前微信提醒</view>
-        <view class="remind-chips">
-          <view
-            v-for="m in remindBeforeOptions"
-            :key="m"
-            class="remind-chip"
-            :class="{ 'remind-chip-active': remindMinutes === m }"
-            @tap="pickRemindMinutes(m)"
-          >
-            {{ m }}分
+      <view v-if="selectedTimeKey !== 'now'" class="remind-section">
+        <view class="remind-row">
+          <view class="remind-label">
+            开黑前微信提醒
+            <text v-if="remindMinutes > 0" class="remind-current">（提前{{ remindMinutes }}分）</text>
           </view>
-          <view
-            class="remind-chip"
-            :class="{ 'remind-chip-active': remindMinutes === 0 }"
-            @tap="pickRemindMinutes(0)"
-          >
-            关
+          <view class="remind-chips">
+            <view
+              v-for="m in remindBeforeOptions"
+              :key="m"
+              class="remind-chip"
+              :class="{ 'remind-chip-active': !remindCustomMode && remindMinutes === m }"
+              @tap="pickRemindMinutes(m)"
+            >
+              {{ m }}分
+            </view>
+            <view
+              class="remind-chip"
+              :class="{ 'remind-chip-active': remindCustomMode }"
+              @tap="enableCustomRemind"
+            >
+              自定义
+            </view>
+            <view
+              class="remind-chip"
+              :class="{ 'remind-chip-active': !remindCustomMode && remindMinutes === 0 }"
+              @tap="pickRemindMinutes(0)"
+            >
+              关
+            </view>
           </view>
+        </view>
+        <view v-if="remindCustomMode" class="stepper-wrap remind-stepper-wrap">
+          <view class="stepper">
+            <view class="stepper-btn" @tap="stepRemindMinutes(-5)">−</view>
+            <input
+              v-model="remindDraft"
+              class="stepper-input"
+              type="number"
+              :maxlength="3"
+              :cursor-spacing="100"
+              @input="onRemindInput"
+              @blur="commitRemindDraft"
+            />
+            <view class="stepper-btn" @tap="stepRemindMinutes(5)">+</view>
+          </view>
+          <text class="stepper-hint">提前 {{ minRemindLimit }}~{{ maxRemindLimit }} 分钟</text>
         </view>
       </view>
     </view>
@@ -168,6 +196,8 @@
         v-model="note"
         class="note-input"
         :maxlength="maxNoteLength"
+        :cursor-spacing="120"
+        :adjust-position="true"
         placeholder="例如：机密摸金缺一个 / 大乱斗娱乐别压力"
         placeholder-class="input-placeholder"
       />
@@ -181,7 +211,7 @@
     </view>
 
     <!-- 添加自定义游戏弹窗 -->
-    <view v-if="addGameVisible" class="modal-mask" @tap="addGameVisible = false">
+    <view v-if="addGameVisible" class="modal-mask" @tap="closeAddGameModal">
       <view class="modal-panel" @tap.stop>
         <view class="modal-title">添加新游戏</view>
         <view class="modal-subtitle">会保存到你的个人游戏列表，下次发车可直接选</view>
@@ -192,6 +222,7 @@
             v-model="newGameName"
             class="field-input"
             :maxlength="maxGameNameLength"
+            :adjust-position="false"
             placeholder="例如：CS2、王者、APEX、永劫"
             placeholder-class="input-placeholder"
           />
@@ -226,6 +257,7 @@
                 class="stepper-input"
                 type="number"
                 :maxlength="2"
+                :adjust-position="false"
                 @input="onNewGameCountInput"
                 @blur="commitNewGameCount"
               />
@@ -236,7 +268,7 @@
         </view>
 
         <view class="modal-actions">
-          <button class="btn-ghost action-half" @tap="addGameVisible = false">取消</button>
+          <button class="btn-ghost action-half" @tap="closeAddGameModal">取消</button>
           <button class="btn-primary action-half" :disabled="addingGame" @tap="onConfirmAddGame">
             {{ addingGame ? '添加中...' : '添加' }}
           </button>
@@ -261,7 +293,9 @@ import {
   MAX_GAME_NAME_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_PLAYERS,
+  MAX_REMIND_BEFORE_MINUTES,
   MIN_PLAYERS,
+  MIN_REMIND_BEFORE_MINUTES,
   PRESET_GAMES,
   QUICK_PLAYER_COUNTS,
   REMIND_BEFORE_OPTIONS,
@@ -284,9 +318,16 @@ const quickPlayerCounts = QUICK_PLAYER_COUNTS
 const remindBeforeOptions = REMIND_BEFORE_OPTIONS
 const minPlayersLimit = MIN_PLAYERS
 const maxPlayersLimit = MAX_PLAYERS
+const minRemindLimit = MIN_REMIND_BEFORE_MINUTES
+const maxRemindLimit = MAX_REMIND_BEFORE_MINUTES
 const maxNoteLength = MAX_NOTE_LENGTH
 const maxGameNameLength = MAX_GAME_NAME_LENGTH
-const remindMinutes = ref(getPreferredRemindMinutes())
+const initialRemind = getPreferredRemindMinutes()
+const remindMinutes = ref(initialRemind)
+const remindCustomMode = ref(
+  initialRemind > 0 && !(REMIND_BEFORE_OPTIONS as readonly number[]).includes(initialRemind),
+)
+const remindDraft = ref(String(initialRemind > 0 ? initialRemind : 20))
 
 const DEFAULTS_CACHE_KEY = 'ready_lema_create_defaults_v1'
 
@@ -565,6 +606,10 @@ function openAddGameModal() {
   addGameVisible.value = true
 }
 
+function closeAddGameModal() {
+  addGameVisible.value = false
+}
+
 async function onConfirmAddGame() {
   if (addingGame.value) return
   const name = newGameName.value.trim()
@@ -633,9 +678,54 @@ function onTimeChange(event: unknown) {
   if (detail?.value) customTime.value = detail.value
 }
 
+function clampRemind(val: number): number {
+  return Math.min(maxRemindLimit, Math.max(minRemindLimit, Math.round(val)))
+}
+
 function pickRemindMinutes(minutes: number) {
+  remindCustomMode.value = false
   remindMinutes.value = minutes
+  if (minutes > 0) {
+    remindDraft.value = String(minutes)
+  }
   savePreferredRemindMinutes(minutes)
+}
+
+function enableCustomRemind() {
+  remindCustomMode.value = true
+  const base = remindMinutes.value > 0 ? clampRemind(remindMinutes.value) : 20
+  remindMinutes.value = base
+  remindDraft.value = String(base)
+  savePreferredRemindMinutes(base)
+}
+
+function stepRemindMinutes(delta: number) {
+  const next = clampRemind(remindMinutes.value + delta)
+  remindMinutes.value = next
+  remindDraft.value = String(next)
+  savePreferredRemindMinutes(next)
+}
+
+function onRemindInput(event: unknown) {
+  const detail = (event as { detail?: { value?: string } })?.detail
+  const val = detail && detail.value !== undefined ? detail.value : remindDraft.value
+  remindDraft.value = String(val)
+  const parsed = Number(val)
+  if (Number.isFinite(parsed) && parsed >= minRemindLimit && parsed <= maxRemindLimit) {
+    remindMinutes.value = Math.round(parsed)
+  }
+}
+
+function commitRemindDraft() {
+  const parsed = Number(remindDraft.value)
+  if (!Number.isFinite(parsed) || remindDraft.value.trim() === '') {
+    remindDraft.value = String(remindMinutes.value > 0 ? remindMinutes.value : 20)
+    return
+  }
+  const clamped = clampRemind(parsed)
+  remindMinutes.value = clamped
+  remindDraft.value = String(clamped)
+  savePreferredRemindMinutes(clamped)
 }
 
 function resolveStartTime(): { isImmediate: boolean; startTime: string } {
@@ -671,6 +761,9 @@ async function onSubmit() {
     }
     maxPlayers.value = Math.round(parsed)
   }
+  if (remindCustomMode.value && selectedTimeKey.value !== 'now') {
+    commitRemindDraft()
+  }
   if (!user.value?.nickName?.trim()) {
     pendingSubmitAfterProfile = true
     profileModalVisible.value = true
@@ -696,6 +789,7 @@ async function onSubmit() {
       squadId: selectedSquadId.value || undefined,
       reminderEnabled,
       remindBeforeMinutes: remindMinutes.value > 0 ? remindMinutes.value : 10,
+      grantedQuota: reminderEnabled,
     })
     uni.redirectTo({ url: `/pages/room/index?id=${room._id}&justCreated=1` })
   } catch (err) {
@@ -720,7 +814,7 @@ function onProfileSaved(profile: UserProfile) {
 <style scoped>
 .page {
   min-height: 100vh;
-  padding: 24rpx 28rpx calc(160rpx + env(safe-area-inset-bottom));
+  padding: 24rpx 28rpx calc(230rpx + env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 22rpx;
@@ -872,10 +966,13 @@ function onProfileSaved(profile: UserProfile) {
   color: #1e1b4b;
 }
 
-.remind-row {
+.remind-section {
   margin-top: 22rpx;
   padding-top: 18rpx;
   border-top: 1rpx solid #f1f5f9;
+}
+
+.remind-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -889,10 +986,21 @@ function onProfileSaved(profile: UserProfile) {
   color: #4b5563;
 }
 
+.remind-current {
+  font-size: 22rpx;
+  color: #15803d;
+  font-weight: 600;
+}
+
 .remind-chips {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8rpx;
+}
+
+.remind-stepper-wrap {
+  margin-top: 14rpx;
 }
 
 .remind-chip {
@@ -1056,14 +1164,16 @@ function onProfileSaved(profile: UserProfile) {
   bottom: 0;
   background-color: rgba(15, 23, 42, 0.56);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 40rpx;
+  padding: 96rpx 40rpx 40rpx;
   z-index: 999;
 }
 
 .modal-panel {
   width: 100%;
+  max-height: calc(100vh - 160rpx);
+  overflow-y: auto;
   background-color: #ffffff;
   border-radius: 28rpx;
   padding: 36rpx 32rpx 32rpx;

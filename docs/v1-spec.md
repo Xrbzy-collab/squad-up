@@ -138,7 +138,8 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 | `readyRound` | number | 最近一次确认 Ready 的轮次号；`readyRound === rooms.readyCheckRound && rooms.readyCheckRound > 0` 即本轮已 Ready |
 | `readyAt` | date \| null | 最近一次确认 Ready 的时间 |
 | `reminderEnabled` | boolean | 是否已授权并等待发送开黑前订阅消息提醒 |
-| `remindBeforeMinutes` | number | 提前提醒分钟数（默认 `10`，支持 `5/10/15/30`） |
+| `remindBeforeMinutes` | number | 提前提醒分钟数（默认 `10`，支持 `5/10/15/30` + 自定义 `1~120`） |
+| `notifyQuota` | number | **本房间独立持有的通知额度**（防跨房间偷用其他车队的一次性订阅券） |
 | `remindedAt` | date \| null | 本场提醒已发送时间 |
 | `remindedStartTime` | string \| null | 已发送提醒对应的开黑时间快照（房主改期后自动重新触发） |
 | `updatedAt` | date | 最后更新时间 |
@@ -203,7 +204,8 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 ### 4.4 `sendReminders`（定时触发云函数）
 - 模板 ID：`52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o`（日程提醒 9296：`thing1` 活动名称 / `time2` 北京时间 / `thing4` 备注说明）。
 - `config.json` 配置 `subscribeMessage.send` 权限与每分钟定时触发器 `0 */1 * * * * *`。
-- 扫描 `open`/`checking` 且非「马上开」的车队，对 `reminderEnabled = true` 的已上车成员在 `startTime - remindBeforeMinutes` 到达时推送服务通知（`MP_STATE` 默认 `'trial'`）。
+- 扫描 `open`/`checking` 且非「马上开」的车队，对 `reminderEnabled = true` 且 `notifyQuota > 0` 的已上车成员在 `startTime - remindBeforeMinutes` 到达时推送服务通知（`MP_STATE` 默认 `'trial'`），发送后扣减本房间 `notifyQuota`。
+- `roomAction.startReadyCheck` 同样仅消耗本房间 `notifyQuota > 0` 的未 Ready 成员额度，发出后置 `reminderEnabled = false`，确保绝不跨房间偷用队友在其他车队的订阅券。
 
 ---
 

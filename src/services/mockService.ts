@@ -21,6 +21,7 @@ import type {
   SetUserDefaultsInput,
   Squad,
   SquadMember,
+  StartReadyCheckResult,
   UpdateProfileInput,
   UpdateReminderInput,
   UpdateRoomInput,
@@ -818,6 +819,7 @@ export const mockService = {
       readyAt: null,
       reminderEnabled: !input.isImmediate && Boolean(input.reminderEnabled),
       remindBeforeMinutes: input.remindBeforeMinutes || 10,
+      notifyQuota: input.grantedQuota ? 1 : input.reminderEnabled ? 1 : 0,
       remindedAt: null,
       updatedAt: now,
     }
@@ -879,7 +881,10 @@ export const mockService = {
             existing.reminderEnabled = !room.isImmediate && input.reminderEnabled
           }
           if (input.remindBeforeMinutes) {
-            existing.remindBeforeMinutes = Math.min(60, Math.max(1, Math.round(input.remindBeforeMinutes)))
+            existing.remindBeforeMinutes = Math.min(120, Math.max(1, Math.round(input.remindBeforeMinutes)))
+          }
+          if (input.grantedQuota) {
+            existing.notifyQuota = (existing.notifyQuota || 0) + 1
           }
           existing.remindedAt = null
           existing.updatedAt = now
@@ -898,6 +903,7 @@ export const mockService = {
             readyAt: null,
             reminderEnabled: !room.isImmediate && Boolean(input.reminderEnabled),
             remindBeforeMinutes: input.remindBeforeMinutes || 10,
+            notifyQuota: input.grantedQuota ? 1 : 0,
             remindedAt: null,
             updatedAt: now,
           }
@@ -959,7 +965,7 @@ export const mockService = {
     }
   },
 
-  async startReadyCheck(roomId: string): Promise<RoomDetail> {
+  async startReadyCheck(roomId: string): Promise<StartReadyCheckResult> {
     await delay(70)
     const db = loadDb()
     const room = db.rooms.find((r) => r._id === roomId)
@@ -983,11 +989,24 @@ export const mockService = {
       hostMember.updatedAt = now
     }
 
+    let notifiedCount = 0
+    for (const m of db.members) {
+      if (m.roomId !== roomId || m.state !== 'joined' || m.openid === MOCK_ME_OPENID) continue
+      const quota = typeof m.notifyQuota === 'number' ? m.notifyQuota : 0
+      if (quota <= 0) continue
+      m.notifyQuota = Math.max(0, quota - 1)
+      m.reminderEnabled = false
+      m.remindedAt = now
+      m.updatedAt = now
+      notifiedCount += 1
+    }
+
     saveDb(db)
     notifyRoom(db, roomId)
     return {
       room: clone(room),
       members: clone(db.members.filter((m) => m.roomId === roomId)),
+      notifiedCount,
     }
   },
 
@@ -1057,7 +1076,10 @@ export const mockService = {
       throw new Error('请先上车或候补后再设置提醒')
     }
     member.reminderEnabled = Boolean(input.reminderEnabled)
-    member.remindBeforeMinutes = Math.min(60, Math.max(1, Math.round(input.remindBeforeMinutes || 10)))
+    member.remindBeforeMinutes = Math.min(120, Math.max(1, Math.round(input.remindBeforeMinutes || 10)))
+    if (input.grantedQuota) {
+      member.notifyQuota = (member.notifyQuota || 0) + 1
+    }
     if (member.reminderEnabled) {
       member.remindedAt = null
     }

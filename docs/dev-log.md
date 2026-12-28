@@ -33,6 +33,8 @@
 - 扩充人数上限支持自定义（`2~20` 人）：发车页「几人车」、添加新游戏弹窗、房主「修改车队信息」弹窗均新增「自定义」+ 步进器，`roomAction` / `userProfile` 云函数同步放宽 `MAX_PLAYERS = 20`
 - 新增个人发车默认值配置：发车页支持「设为我的默认」（保存默认「玩什么」+「几人车」及按游戏记住人数覆盖 `gameSizeOverrides`），本地缓存 0ms 预填 + 云端 `userProfile.setDefaults` 跨设备持久化
 - 接入开黑前微信一次性订阅消息提醒（模板 `52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o`）：默认提前 `10` 分钟（可选 `5/10/15/30` 分或关闭）；新增定时云函数 `sendReminders`（每分钟触发器 + `subscribeMessage.send` + UTC+8 时间格式化 + 改期自动重提醒）
+- 体验优化：剪贴板口令轻提示条改为悬浮在底部按钮上方（不挤压列表）；全部输入弹窗改为打开即固定靠上安全区（`align-items: flex-start; padding-top: 96rpx` + `:adjust-position="false"`），彻底解决聚焦后动态位移导致微信原生 `<input>` 文字/光标错位的 Bug；加大发车页底部留白防「一句话备注」被遮挡；微信提醒支持自定义提前 `1~120` 分钟（`sendReminders` 扫描窗口同步扩至 `125` 分钟）
+- Ready 点名接入微信订阅消息 + 每房间独立 `notifyQuota` 记账：新建 `cloudfunctions/roomAction/config.json`（开通 `subscribeMessage.send`）；「马上开」上车也领 1 份本场额度专供点名催人，定时提醒与点名共享本房间额度且发 1 条扣 1，绝不跨房间偷用队友在其他车队的券
 
 ### 决策与踩坑
 - 仓库设为 `Private`，方便前期记录想法、试错与个人开发过程

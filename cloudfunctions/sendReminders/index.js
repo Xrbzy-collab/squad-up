@@ -7,6 +7,7 @@ const _ = db.command
 
 const REMINDER_TEMPLATE_ID = '52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o'
 const DEFAULT_REMIND_BEFORE_MINUTES = 10
+const MAX_REMIND_BEFORE_MINUTES = 120
 const MP_STATE = process.env.MP_STATE || 'trial'
 
 function pad2(n) {
@@ -33,7 +34,7 @@ exports.main = async () => {
   const nowMs = Date.now()
   const nowIso = new Date(nowMs).toISOString()
   const minStartMs = nowMs - 2 * 60 * 1000
-  const maxStartMs = nowMs + 35 * 60 * 1000
+  const maxStartMs = nowMs + 125 * 60 * 1000
 
   let sentCount = 0
   let skippedCount = 0
@@ -75,7 +76,7 @@ exports.main = async () => {
 
       for (const member of members) {
         const remindBefore = Math.min(
-          60,
+          MAX_REMIND_BEFORE_MINUTES,
           Math.max(1, Number(member.remindBeforeMinutes || DEFAULT_REMIND_BEFORE_MINUTES)),
         )
         const triggerMs = startMs - remindBefore * 60 * 1000
@@ -89,11 +90,30 @@ exports.main = async () => {
           continue
         }
 
+        // 每房间独立记账：仅当本房间持有额度时才发送，绝不跨房间偷用其他车队的券
+        const currentQuota = typeof member.notifyQuota === 'number' ? member.notifyQuota : 1
+        if (currentQuota <= 0) {
+          await db.collection('room_members').doc(member._id).update({
+            data: { reminderEnabled: false, updatedAt: nowIso },
+          })
+          skippedCount += 1
+          continue
+        }
+
         const remainMin = Math.max(0, Math.round((startMs - nowMs) / 60000))
-        const noteText =
-          remainMin <= 1
-            ? truncateThing('马上开黑，快上号 Ready！', 20)
-            : truncateThing(`${remainMin}分钟后开黑，快上号Ready`, 20)
+        let noteText = ''
+        if (remainMin <= 1) {
+          noteText = truncateThing('马上开黑，快上号 Ready！', 20)
+        } else if (remainMin >= 60) {
+          const hrs = Math.floor(remainMin / 60)
+          const mins = remainMin % 60
+          noteText =
+            mins > 0
+              ? truncateThing(`${hrs}小时${mins}分后开黑，提前准备`, 20)
+              : truncateThing(`${hrs}小时后开黑，提前准备`, 20)
+        } else {
+          noteText = truncateThing(`${remainMin}分钟后开黑，快上号Ready`, 20)
+        }
 
         try {
           await cloud.openapi.subscribeMessage.send({
@@ -110,6 +130,7 @@ exports.main = async () => {
           })
           await db.collection('room_members').doc(member._id).update({
             data: {
+              notifyQuota: Math.max(0, currentQuota - 1),
               reminderEnabled: false,
               remindedAt: nowIso,
               remindedStartTime: room.startTime,
@@ -119,10 +140,11 @@ exports.main = async () => {
           sentCount += 1
         } catch (sendErr) {
           const errCode = sendErr && (sendErr.errCode || sendErr.errcode)
-          // 43101：用户拒绝接收或额度已耗尽，停止重复重试
+          // 43101：用户拒绝接收或额度已耗尽，清零本房间额度停止重试
           if (errCode === 43101) {
             await db.collection('room_members').doc(member._id).update({
               data: {
+                notifyQuota: 0,
                 reminderEnabled: false,
                 remindedAt: nowIso,
                 remindedStartTime: room.startTime,

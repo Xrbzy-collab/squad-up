@@ -11,6 +11,7 @@ import type {
   SetUserDefaultsInput,
   Squad,
   SquadMember,
+  StartReadyCheckResult,
   UpdateProfileInput,
   UpdateReminderInput,
   UpdateRoomInput,
@@ -83,6 +84,7 @@ function normalizeMember(raw: Record<string, any>): RoomMember {
     readyAt: raw.readyAt ? normalizeDate(raw.readyAt) : null,
     reminderEnabled: Boolean(raw.reminderEnabled),
     remindBeforeMinutes: Number(raw.remindBeforeMinutes || 10),
+    notifyQuota: Number(raw.notifyQuota || 0),
     remindedAt: raw.remindedAt ? normalizeDate(raw.remindedAt) : null,
     updatedAt: normalizeDate(raw.updatedAt),
   }
@@ -543,17 +545,19 @@ export const cloudService = {
     }
   },
 
-  async startReadyCheck(roomId: string): Promise<RoomDetail> {
-    const raw = await callFn<{ room: Record<string, any>; members: Record<string, any>[] }>(
-      'roomAction',
-      {
-        action: 'startReadyCheck',
-        roomId,
-      },
-    )
+  async startReadyCheck(roomId: string): Promise<StartReadyCheckResult> {
+    const raw = await callFn<{
+      room: Record<string, any>
+      members: Record<string, any>[]
+      notifiedCount?: number
+    }>('roomAction', {
+      action: 'startReadyCheck',
+      roomId,
+    })
     return {
       room: normalizeRoom(raw.room),
       members: (raw.members || []).map(normalizeMember),
+      notifiedCount: Number(raw.notifiedCount || 0),
     }
   },
 

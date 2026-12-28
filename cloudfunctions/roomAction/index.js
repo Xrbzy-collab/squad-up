@@ -7,6 +7,28 @@ const MIN_PLAYERS = 2
 const MAX_PLAYERS = 20
 const MAX_NOTE_LENGTH = 40
 const MAX_MAYBE_NOTE_LENGTH = 20
+const MAX_REMIND_BEFORE_MINUTES = 120
+const REMINDER_TEMPLATE_ID = '52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o'
+const MP_STATE = process.env.MP_STATE || 'trial'
+
+function pad2(n) {
+  return n < 10 ? `0${n}` : String(n)
+}
+
+function truncateThing(text, maxLen = 20) {
+  const s = String(text || '').trim()
+  if (s.length <= maxLen) return s
+  return `${s.slice(0, maxLen - 1)}…`
+}
+
+function formatWeChatTime(isoString) {
+  const raw = new Date(isoString)
+  if (Number.isNaN(raw.getTime())) return ''
+  const bj = new Date(raw.getTime() + 8 * 60 * 60 * 1000)
+  return `${bj.getUTCFullYear()}年${pad2(bj.getUTCMonth() + 1)}月${pad2(bj.getUTCDate())}日 ${pad2(
+    bj.getUTCHours(),
+  )}:${pad2(bj.getUTCMinutes())}`
+}
 
 async function getDocOrNull(reader, collectionName, docId) {
   try {
@@ -143,8 +165,12 @@ exports.main = async (event) => {
       const added = await db.collection('rooms').add({ data: roomData })
       const roomId = added._id
       const rawRemind = Math.round(Number(event.remindBeforeMinutes || 10))
-      const remindBeforeMinutes = Math.min(60, Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10))
+      const remindBeforeMinutes = Math.min(
+        MAX_REMIND_BEFORE_MINUTES,
+        Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10),
+      )
       const reminderEnabled = !isImmediate && Boolean(event.reminderEnabled)
+      const notifyQuota = event.grantedQuota ? 1 : reminderEnabled ? 1 : 0
       const memberData = {
         roomId,
         openid: OPENID,
@@ -157,6 +183,7 @@ exports.main = async (event) => {
         readyAt: null,
         reminderEnabled,
         remindBeforeMinutes,
+        notifyQuota,
         remindedAt: null,
         remindedStartTime: null,
         updatedAt: now,
@@ -226,8 +253,13 @@ exports.main = async (event) => {
             const rawRemind = Math.round(
               Number(event.remindBeforeMinutes || (existing && existing.remindBeforeMinutes) || 10),
             )
-            const remindBeforeMinutes = Math.min(60, Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10))
+            const remindBeforeMinutes = Math.min(
+              MAX_REMIND_BEFORE_MINUTES,
+              Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10),
+            )
             const reminderEnabled = !room.isImmediate && hasRemindInput ? event.reminderEnabled : false
+            const prevQuota = existing && typeof existing.notifyQuota === 'number' ? existing.notifyQuota : 0
+            const notifyQuota = prevQuota + (event.grantedQuota ? 1 : 0)
             const docData = {
               roomId,
               openid: OPENID,
@@ -240,6 +272,7 @@ exports.main = async (event) => {
               readyAt: existing ? existing.readyAt || null : null,
               reminderEnabled,
               remindBeforeMinutes,
+              notifyQuota,
               remindedAt: null,
               remindedStartTime: null,
               updatedAt: now,
@@ -270,6 +303,7 @@ exports.main = async (event) => {
             readyAt: existing ? existing.readyAt || null : null,
             reminderEnabled: false,
             remindBeforeMinutes: existing && existing.remindBeforeMinutes ? Number(existing.remindBeforeMinutes) : 10,
+            notifyQuota: existing && typeof existing.notifyQuota === 'number' ? existing.notifyQuota : 0,
             remindedAt: existing ? existing.remindedAt || null : null,
             remindedStartTime: existing ? existing.remindedStartTime || null : null,
             updatedAt: now,
@@ -342,8 +376,63 @@ exports.main = async (event) => {
         return { ...room, ...patch }
       })
 
+      const preMembers = await fetchRoomMembers(roomId)
+      const titleText = updatedRoom.squadName
+        ? truncateThing(`${updatedRoom.gameName} · ${updatedRoom.squadName}`, 20)
+        : truncateThing(`${updatedRoom.gameName} 开黑车队`, 20)
+      const timeText = formatWeChatTime(updatedRoom.isImmediate ? now : updatedRoom.startTime)
+      const noteText = truncateThing('房主发起Ready点名，速来上号', 20)
+      let notifiedCount = 0
+
+      // 仅消耗本房间独立的 notifyQuota，绝不偷用队友在其他车队的订阅额度
+      for (const m of preMembers) {
+        if (m.state !== 'joined' || m.openid === OPENID) continue
+        const quota = typeof m.notifyQuota === 'number' ? m.notifyQuota : 0
+        if (quota <= 0) continue
+
+        try {
+          await cloud.openapi.subscribeMessage.send({
+            touser: m.openid,
+            templateId: REMINDER_TEMPLATE_ID,
+            page: `pages/room/index?id=${roomId}`,
+            miniprogramState: MP_STATE,
+            lang: 'zh_CN',
+            data: {
+              thing1: { value: titleText },
+              time2: { value: timeText },
+              thing4: { value: noteText },
+            },
+          })
+          await db.collection('room_members').doc(m._id).update({
+            data: {
+              notifyQuota: Math.max(0, quota - 1),
+              reminderEnabled: false,
+              remindedAt: now,
+              remindedStartTime: updatedRoom.startTime,
+              updatedAt: now,
+            },
+          })
+          notifiedCount += 1
+        } catch (sendErr) {
+          const errCode = sendErr && (sendErr.errCode || sendErr.errcode)
+          if (errCode === 43101) {
+            await db.collection('room_members').doc(m._id).update({
+              data: {
+                notifyQuota: 0,
+                reminderEnabled: false,
+                remindedAt: now,
+                remindedStartTime: updatedRoom.startTime,
+                updatedAt: now,
+              },
+            })
+          } else {
+            console.error('[startReadyCheck] notify failed:', roomId, m.openid, sendErr)
+          }
+        }
+      }
+
       const members = await fetchRoomMembers(roomId)
-      return { ok: true, data: { room: updatedRoom, members } }
+      return { ok: true, data: { room: updatedRoom, members, notifiedCount } }
     }
 
     if (action === 'confirmReady') {
@@ -437,12 +526,17 @@ exports.main = async (event) => {
         return { ok: false, error: '请先上车或候补后再设置提醒' }
       }
       const rawRemind = Math.round(Number(event.remindBeforeMinutes || 10))
-      const remindBeforeMinutes = Math.min(60, Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10))
+      const remindBeforeMinutes = Math.min(
+        MAX_REMIND_BEFORE_MINUTES,
+        Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10),
+      )
       const reminderEnabled = Boolean(event.reminderEnabled)
       const now = new Date().toISOString()
+      const prevQuota = typeof member.notifyQuota === 'number' ? member.notifyQuota : 0
       const patch = {
         reminderEnabled,
         remindBeforeMinutes,
+        notifyQuota: prevQuota + (event.grantedQuota ? 1 : 0),
         updatedAt: now,
       }
       if (reminderEnabled) {

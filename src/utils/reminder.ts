@@ -1,4 +1,8 @@
-import { DEFAULT_REMIND_BEFORE_MINUTES, REMINDER_TEMPLATE_ID } from '@/config/app'
+import {
+  DEFAULT_REMIND_BEFORE_MINUTES,
+  MAX_REMIND_BEFORE_MINUTES,
+  REMINDER_TEMPLATE_ID,
+} from '@/config/app'
 
 const REMIND_STORAGE_KEY = 'ready_lema_remind_minutes_v1'
 
@@ -7,7 +11,12 @@ export type SubscribeResult = 'accept' | 'reject' | 'unsupported'
 export function getPreferredRemindMinutes(): number {
   try {
     const raw = uni.getStorageSync(REMIND_STORAGE_KEY)
-    if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 60) {
+    if (
+      typeof raw === 'number' &&
+      Number.isFinite(raw) &&
+      raw >= 0 &&
+      raw <= MAX_REMIND_BEFORE_MINUTES
+    ) {
       return Math.round(raw)
     }
   } catch {
@@ -17,7 +26,7 @@ export function getPreferredRemindMinutes(): number {
 }
 
 export function savePreferredRemindMinutes(minutes: number): void {
-  const safe = Math.max(0, Math.min(60, Math.round(minutes)))
+  const safe = Math.max(0, Math.min(MAX_REMIND_BEFORE_MINUTES, Math.round(minutes)))
   try {
     uni.setStorageSync(REMIND_STORAGE_KEY, safe)
   } catch {

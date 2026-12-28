@@ -33,44 +33,6 @@
       </view>
     </view>
 
-    <!-- 剪贴板口令轻提示条（无遮罩，不打断操作） -->
-    <view v-if="detectedInvite" class="invite-banner-wrap list-fade-in">
-      <view
-        class="invite-banner card"
-        :class="detectedInvite.type === 'squad' ? 'invite-banner-squad' : 'invite-banner-room'"
-      >
-        <view class="invite-banner-main">
-          <view class="invite-banner-top">
-            <view
-              class="invite-badge"
-              :class="detectedInvite.type === 'squad' ? 'badge-squad' : 'badge-room'"
-            >
-              {{ detectedInvite.type === 'squad' ? '小队邀请' : '开黑房间' }}
-            </view>
-            <text class="invite-banner-title">{{ detectedInviteTitle }}</text>
-          </view>
-          <view class="invite-banner-sub">{{ detectedInviteSubCompact }}</view>
-        </view>
-        <view class="invite-banner-actions">
-          <button
-            class="invite-cta"
-            :class="detectedInvite.type === 'squad' ? 'invite-cta-squad' : 'invite-cta-room'"
-            :disabled="handlingInvite"
-            @tap="confirmDetectedInvite"
-          >
-            {{
-              handlingInvite
-                ? '...'
-                : detectedInvite.type === 'squad'
-                  ? '加入'
-                  : '进房'
-            }}
-          </button>
-          <view class="invite-close" @tap="dismissDetectedInvite">×</view>
-        </view>
-      </view>
-    </view>
-
     <!-- 固定开黑小队栏 -->
     <view class="squad-bar-wrap">
       <view v-if="squads.length === 0" class="squad-empty-card card">
@@ -117,6 +79,8 @@
           class="join-input"
           type="number"
           :maxlength="4"
+          :cursor-spacing="80"
+          :adjust-position="true"
           confirm-type="go"
           placeholder="输入 4 位房间号上车（如 8392）"
           placeholder-class="join-placeholder"
@@ -198,6 +162,44 @@
         <view class="room-footer">
           <text class="room-host">房主：{{ item.room.hostName }}</text>
           <text class="room-enter">进入房间 →</text>
+        </view>
+      </view>
+    </view>
+
+    <!-- 悬浮剪贴板口令轻提示条（底部按钮上方，不挤压列表） -->
+    <view v-if="detectedInvite" class="invite-float-wrap">
+      <view
+        class="invite-banner card"
+        :class="detectedInvite.type === 'squad' ? 'invite-banner-squad' : 'invite-banner-room'"
+      >
+        <view class="invite-banner-main">
+          <view class="invite-banner-top">
+            <view
+              class="invite-badge"
+              :class="detectedInvite.type === 'squad' ? 'badge-squad' : 'badge-room'"
+            >
+              {{ detectedInvite.type === 'squad' ? '小队邀请' : '开黑房间' }}
+            </view>
+            <text class="invite-banner-title">{{ detectedInviteTitle }}</text>
+          </view>
+          <view class="invite-banner-sub">{{ detectedInviteSubCompact }}</view>
+        </view>
+        <view class="invite-banner-actions">
+          <button
+            class="invite-cta"
+            :class="detectedInvite.type === 'squad' ? 'invite-cta-squad' : 'invite-cta-room'"
+            :disabled="handlingInvite"
+            @tap="confirmDetectedInvite"
+          >
+            {{
+              handlingInvite
+                ? '...'
+                : detectedInvite.type === 'squad'
+                  ? '加入'
+                  : '进房'
+            }}
+          </button>
+          <view class="invite-close" @tap="dismissDetectedInvite">×</view>
         </view>
       </view>
     </view>
@@ -1094,8 +1096,24 @@ function onTapDemoBadge() {
   background: linear-gradient(180deg, rgba(244, 246, 251, 0) 0%, #f4f6fb 28%);
 }
 
-.invite-banner-wrap {
-  padding: 20rpx 28rpx 0;
+.invite-float-wrap {
+  position: fixed;
+  left: 28rpx;
+  right: 28rpx;
+  bottom: calc(136rpx + env(safe-area-inset-bottom));
+  z-index: 90;
+  animation: bannerSlideUp 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes bannerSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(18rpx);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .invite-banner {
@@ -1105,6 +1123,7 @@ function onTapDemoBadge() {
   gap: 16rpx;
   padding: 18rpx 16rpx 18rpx 22rpx;
   border: 2rpx solid transparent;
+  box-shadow: 0 14rpx 36rpx rgba(30, 27, 75, 0.16);
 }
 
 .invite-banner-squad {

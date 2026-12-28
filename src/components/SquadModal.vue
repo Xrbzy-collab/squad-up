@@ -11,21 +11,21 @@
         <view
           class="seg-tab"
           :class="{ 'seg-tab-active': activeTab === 'list' }"
-          @tap="activeTab = 'list'"
+          @tap="switchTab('list')"
         >
           我的小队 ({{ squads.length }})
         </view>
         <view
           class="seg-tab"
           :class="{ 'seg-tab-active': activeTab === 'join' }"
-          @tap="activeTab = 'join'"
+          @tap="switchTab('join')"
         >
           输口令加入
         </view>
         <view
           class="seg-tab"
           :class="{ 'seg-tab-active': activeTab === 'create' }"
-          @tap="activeTab = 'create'"
+          @tap="switchTab('create')"
         >
           创建小队
         </view>
@@ -83,6 +83,7 @@
             class="field-input"
             type="number"
             :maxlength="6"
+            :adjust-position="false"
             placeholder="例如：668899"
             placeholder-class="input-placeholder"
             @confirm="onJoin"
@@ -102,6 +103,7 @@
             v-model="newSquadName"
             class="field-input"
             :maxlength="maxSquadNameLength"
+            :adjust-position="false"
             placeholder="例如：猛攻小分队 / 宿舍五黑群"
             placeholder-class="input-placeholder"
             @confirm="onCreate"
@@ -153,6 +155,10 @@ watch(
     }
   },
 )
+
+function switchTab(tab: 'list' | 'join' | 'create') {
+  activeTab.value = tab
+}
 
 function onClose() {
   if (submitting.value) return
@@ -290,14 +296,16 @@ function onDissolve(squad: Squad) {
   bottom: 0;
   background-color: rgba(15, 23, 42, 0.56);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 36rpx;
+  padding: 96rpx 36rpx 40rpx;
   z-index: 999;
 }
 
 .modal-panel {
   width: 100%;
+  max-height: calc(100vh - 160rpx);
+  overflow-y: auto;
   background-color: #ffffff;
   border-radius: 28rpx;
   padding: 32rpx 28rpx;

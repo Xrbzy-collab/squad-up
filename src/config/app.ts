@@ -24,6 +24,8 @@ export const MAX_SQUAD_NAME_LENGTH = 16
 /** 微信一次性订阅消息模板（日程提醒 9296：thing1 / time2 / thing4） */
 export const REMINDER_TEMPLATE_ID = '52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o'
 export const DEFAULT_REMIND_BEFORE_MINUTES = 10
+export const MIN_REMIND_BEFORE_MINUTES = 1
+export const MAX_REMIND_BEFORE_MINUTES = 120
 export const REMIND_BEFORE_OPTIONS = [5, 10, 15, 30] as const
 
 export const PRESET_GAMES: GameOption[] = [

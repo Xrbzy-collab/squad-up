@@ -90,6 +90,7 @@ export interface RoomMember {
   readyAt: string | null
   reminderEnabled?: boolean
   remindBeforeMinutes?: number
+  notifyQuota?: number
   remindedAt?: string | null
   updatedAt: string
 }
@@ -104,6 +105,10 @@ export interface RoomDetail {
   members: RoomMember[]
 }
 
+export interface StartReadyCheckResult extends RoomDetail {
+  notifiedCount?: number
+}
+
 export interface CreateRoomInput {
   gameName: string
   startTime: string
@@ -113,6 +118,7 @@ export interface CreateRoomInput {
   squadId?: string
   reminderEnabled?: boolean
   remindBeforeMinutes?: number
+  grantedQuota?: boolean
 }
 
 export interface UpdateRoomInput {
@@ -129,12 +135,14 @@ export interface UpdateStateInput {
   maybeNote?: string
   reminderEnabled?: boolean
   remindBeforeMinutes?: number
+  grantedQuota?: boolean
 }
 
 export interface UpdateReminderInput {
   roomId: string
   reminderEnabled: boolean
   remindBeforeMinutes: number
+  grantedQuota?: boolean
 }
 
 export interface UpdateStateResult {

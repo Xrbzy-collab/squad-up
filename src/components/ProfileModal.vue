@@ -19,6 +19,7 @@
           class="field-input"
           type="nickname"
           :maxlength="maxLength"
+          :adjust-position="false"
           placeholder="例如：阿泽 / 摸金鼠王"
           placeholder-class="input-placeholder"
           @blur="onNicknameBlur"
@@ -128,14 +129,16 @@ async function onConfirm() {
   bottom: 0;
   background-color: rgba(15, 23, 42, 0.56);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 40rpx;
+  padding: 96rpx 40rpx 40rpx;
   z-index: 999;
 }
 
 .modal-panel {
   width: 100%;
+  max-height: calc(100vh - 160rpx);
+  overflow-y: auto;
   background-color: #ffffff;
   border-radius: 28rpx;
   padding: 36rpx 32rpx 32rpx;

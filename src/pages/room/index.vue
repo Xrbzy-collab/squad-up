@@ -169,7 +169,9 @@
             class="remind-option-chip"
             :class="{
               'remind-option-active':
-                myMember.reminderEnabled && (myMember.remindBeforeMinutes || 10) === m,
+                !remindCustomMode &&
+                myMember.reminderEnabled &&
+                (myMember.remindBeforeMinutes || 10) === m,
             }"
             @tap="onSetReminderMinutes(m)"
           >
@@ -177,11 +179,35 @@
           </view>
           <view
             class="remind-option-chip"
-            :class="{ 'remind-option-off': !myMember.reminderEnabled }"
+            :class="{ 'remind-option-active': remindCustomMode }"
+            @tap="openCustomRemindRow"
+          >
+            自定义
+          </view>
+          <view
+            class="remind-option-chip"
+            :class="{ 'remind-option-off': !remindCustomMode && !myMember.reminderEnabled }"
             @tap="onSetReminderMinutes(0)"
           >
             关闭
           </view>
+        </view>
+        <view v-if="remindCustomMode" class="stepper-wrap remind-custom-row">
+          <view class="stepper">
+            <view class="stepper-btn" @tap="stepCustomRemind(-5)">−</view>
+            <input
+              v-model="remindCustomDraft"
+              class="stepper-input"
+              type="number"
+              :maxlength="3"
+              :cursor-spacing="100"
+              @input="onCustomRemindInput"
+            />
+            <view class="stepper-btn" @tap="stepCustomRemind(5)">+</view>
+          </view>
+          <button class="remind-apply-btn" :disabled="actionLoading" @tap="onApplyCustomRemind">
+            应用
+          </button>
         </view>
       </view>
 
@@ -294,7 +320,7 @@
     </template>
 
     <!-- 待定说明弹窗 -->
-    <view v-if="maybeModalVisible" class="modal-mask" @tap="maybeModalVisible = false">
+    <view v-if="maybeModalVisible" class="modal-mask" @tap="closeMaybeModal">
       <view class="modal-panel" @tap.stop>
         <view class="modal-title">待定 / 晚点说明</view>
         <view class="modal-subtitle">可选填一句，方便大家安排时间</view>
@@ -302,18 +328,19 @@
           v-model="draftMaybeNote"
           class="field-input modal-input"
           :maxlength="maxMaybeNoteLength"
+          :adjust-position="false"
           placeholder="例如：21:30 到 / 看加班情况"
           placeholder-class="input-placeholder"
         />
         <view class="modal-actions">
-          <button class="btn-ghost action-half" @tap="maybeModalVisible = false">取消</button>
+          <button class="btn-ghost action-half" @tap="closeMaybeModal">取消</button>
           <button class="btn-primary action-half" @tap="confirmMaybe">确定</button>
         </view>
       </view>
     </view>
 
     <!-- 房主编辑车队弹窗 -->
-    <view v-if="editModalVisible && room" class="modal-mask" @tap="editModalVisible = false">
+    <view v-if="editModalVisible && room" class="modal-mask" @tap="closeEditModal">
       <view class="modal-panel" @tap.stop>
         <view class="modal-title">修改车队信息</view>
 
@@ -348,6 +375,7 @@
                 class="stepper-input"
                 type="number"
                 :maxlength="2"
+                :adjust-position="false"
                 @input="onEditCountInput"
                 @blur="commitEditCount"
               />
@@ -391,13 +419,14 @@
             v-model="editNote"
             class="field-input"
             :maxlength="maxNoteLength"
+            :adjust-position="false"
             placeholder="补充一句说明"
             placeholder-class="input-placeholder"
           />
         </view>
 
         <view class="modal-actions">
-          <button class="btn-ghost action-half" @tap="editModalVisible = false">取消</button>
+          <button class="btn-ghost action-half" @tap="closeEditModal">取消</button>
           <button class="btn-primary action-half" :disabled="actionLoading" @tap="onSaveEdit">
             保存修改
           </button>
@@ -422,7 +451,9 @@ import {
   MAX_MAYBE_NOTE_LENGTH,
   MAX_NOTE_LENGTH,
   MAX_PLAYERS,
+  MAX_REMIND_BEFORE_MINUTES,
   MIN_PLAYERS,
+  MIN_REMIND_BEFORE_MINUTES,
   QUICK_PLAYER_COUNTS,
   REMIND_BEFORE_OPTIONS,
   STATUS_LABEL_MAP,
@@ -448,8 +479,12 @@ const quickPlayerCounts = QUICK_PLAYER_COUNTS
 const remindBeforeOptions = REMIND_BEFORE_OPTIONS
 const minPlayersLimit = MIN_PLAYERS
 const maxPlayersLimit = MAX_PLAYERS
+const minRemindLimit = MIN_REMIND_BEFORE_MINUTES
+const maxRemindLimit = MAX_REMIND_BEFORE_MINUTES
 const maxNoteLength = MAX_NOTE_LENGTH
 const maxMaybeNoteLength = MAX_MAYBE_NOTE_LENGTH
+const remindCustomMode = ref(false)
+const remindCustomDraft = ref('20')
 
 const roomId = ref('')
 const justCreated = ref(false)
@@ -690,7 +725,7 @@ function onProfileSaved(profile: UserProfile) {
 async function runStateUpdate(
   state: ActionMemberState,
   maybeNote = '',
-  reminderOpt?: { reminderEnabled: boolean; remindBeforeMinutes: number },
+  reminderOpt?: { reminderEnabled: boolean; remindBeforeMinutes: number; grantedQuota?: boolean },
 ) {
   if (!room.value || actionLoading.value) return
   actionLoading.value = true
@@ -701,6 +736,7 @@ async function runStateUpdate(
       maybeNote,
       reminderEnabled: reminderOpt?.reminderEnabled,
       remindBeforeMinutes: reminderOpt?.remindBeforeMinutes,
+      grantedQuota: reminderOpt?.grantedQuota,
     })
     if (res.finalState === 'waitlist' && state === 'joined') {
       uni.showToast({ title: '已满员，已加入候补队列', icon: 'none' })
@@ -727,18 +763,20 @@ async function onSelectState(state: ActionMemberState) {
   if (
     state === 'joined' &&
     room.value &&
-    !room.value.isImmediate &&
     myMember.value?.state !== 'joined' &&
     myMember.value?.state !== 'waitlist' &&
     user.value?.nickName?.trim()
   ) {
     const prefMin = getPreferredRemindMinutes()
-    if (prefMin > 0) {
-      // 必须在点击手势内直接触发订阅授权
+    const shouldAskSubscribe = room.value.isImmediate || prefMin > 0
+    if (shouldAskSubscribe) {
+      // 必须在点击手势内直接触发订阅授权；马上开的局也领 1 张券专供本场 Ready 点名
       const subRes = await requestReminderSubscribe()
+      const granted = subRes === 'accept'
       await runStateUpdate(state, '', {
-        reminderEnabled: subRes === 'accept',
-        remindBeforeMinutes: prefMin,
+        reminderEnabled: !room.value.isImmediate && granted,
+        remindBeforeMinutes: prefMin > 0 ? prefMin : 10,
+        grantedQuota: granted,
       })
       return
     }
@@ -746,19 +784,63 @@ async function onSelectState(state: ActionMemberState) {
   ensureProfileThen(() => runStateUpdate(state))
 }
 
+function openCustomRemindRow() {
+  remindCustomMode.value = true
+  const current = myMember.value?.remindBeforeMinutes || 20
+  remindCustomDraft.value = String(Math.min(maxRemindLimit, Math.max(minRemindLimit, current)))
+}
+
+function stepCustomRemind(delta: number) {
+  const raw = Number(remindCustomDraft.value)
+  const base = Number.isFinite(raw) && remindCustomDraft.value.trim() !== '' ? raw : 20
+  const next = Math.min(maxRemindLimit, Math.max(minRemindLimit, Math.round(base + delta)))
+  remindCustomDraft.value = String(next)
+}
+
+function onCustomRemindInput(event: unknown) {
+  const detail = (event as { detail?: { value?: string } })?.detail
+  const val = detail && detail.value !== undefined ? detail.value : remindCustomDraft.value
+  remindCustomDraft.value = String(val)
+}
+
+function onApplyCustomRemind() {
+  const parsed = Number(remindCustomDraft.value)
+  if (
+    remindCustomDraft.value.trim() === '' ||
+    !Number.isFinite(parsed) ||
+    parsed < minRemindLimit ||
+    parsed > maxRemindLimit
+  ) {
+    uni.showToast({
+      title: `提醒时间需在 ${minRemindLimit}~${maxRemindLimit} 分钟之间`,
+      icon: 'none',
+    })
+    return
+  }
+  const minutes = Math.round(parsed)
+  remindCustomDraft.value = String(minutes)
+  // 直接同步调用，确保 wx.requestSubscribeMessage 在点击手势内触发
+  onSetReminderMinutes(minutes)
+}
+
 async function onSetReminderMinutes(minutes: number) {
   if (!room.value || actionLoading.value) return
+  if (!(REMIND_BEFORE_OPTIONS as readonly number[]).includes(minutes) && minutes > 0) {
+    remindCustomMode.value = true
+    remindCustomDraft.value = String(minutes)
+  } else {
+    remindCustomMode.value = false
+  }
   let reminderEnabled = false
+  let grantedQuota = false
   if (minutes > 0) {
     const subRes = await requestReminderSubscribe()
     if (subRes === 'reject') {
       uni.showToast({ title: '你取消了微信通知授权，无法发送提醒', icon: 'none' })
       return
     }
-    reminderEnabled = subRes === 'accept'
-    if (subRes === 'unsupported') {
-      reminderEnabled = true
-    }
+    grantedQuota = subRes === 'accept'
+    reminderEnabled = grantedQuota || subRes === 'unsupported'
   }
   savePreferredRemindMinutes(minutes)
   actionLoading.value = true
@@ -767,6 +849,7 @@ async function onSetReminderMinutes(minutes: number) {
       roomId: room.value._id,
       reminderEnabled,
       remindBeforeMinutes: minutes > 0 ? minutes : 10,
+      grantedQuota,
     })
     const fresh = await dataService.getRoomDetail(room.value._id)
     applyDetail(fresh)
@@ -789,6 +872,10 @@ function openMaybeModal() {
     draftMaybeNote.value = myMember.value?.maybeNote || ''
     maybeModalVisible.value = true
   })
+}
+
+function closeMaybeModal() {
+  maybeModalVisible.value = false
 }
 
 function confirmMaybe() {
@@ -814,7 +901,11 @@ async function onStartReadyCheck() {
   try {
     const detail = await dataService.startReadyCheck(room.value._id)
     applyDetail(detail)
-    uni.showToast({ title: '已发起 Ready 点名', icon: 'success' })
+    const count = detail.notifiedCount || 0
+    uni.showToast({
+      title: count > 0 ? `已发起点名，已微信通知 ${count} 人` : '已发起 Ready 点名',
+      icon: 'none',
+    })
   } catch (err) {
     uni.showToast({
       title: err instanceof Error ? err.message : '发起点名失败',
@@ -854,6 +945,10 @@ function openEditModal() {
   editTime.value = formatTimeInputValue(Number.isNaN(dt.getTime()) ? new Date() : dt)
   editNote.value = room.value.note || ''
   editModalVisible.value = true
+}
+
+function closeEditModal() {
+  editModalVisible.value = false
 }
 
 function pickEditMaxPlayers(cnt: number) {
@@ -1362,6 +1457,23 @@ function goHome() {
   color: #6b7280;
 }
 
+.remind-custom-row {
+  margin-top: 16rpx;
+}
+
+.remind-apply-btn {
+  height: 64rpx;
+  padding: 0 32rpx;
+  border-radius: 32rpx;
+  background-color: #16a34a;
+  color: #ffffff;
+  font-size: 25rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .list-head {
   display: flex;
   align-items: center;
@@ -1560,14 +1672,16 @@ function goHome() {
   bottom: 0;
   background-color: rgba(15, 23, 42, 0.56);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: center;
-  padding: 40rpx;
+  padding: 96rpx 40rpx 40rpx;
   z-index: 999;
 }
 
 .modal-panel {
   width: 100%;
+  max-height: calc(100vh - 160rpx);
+  overflow-y: auto;
   background-color: #ffffff;
   border-radius: 28rpx;
   padding: 36rpx 32rpx 32rpx;
