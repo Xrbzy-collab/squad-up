@@ -35,7 +35,7 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 - **开黑时间**：
   - 快捷选项：`马上开`、`今晚 20:00`、`今晚 21:00`、`今晚 22:00`（若当前时间已过该点，则默认提示/切为明天对应时间）。
   - 自定义日期时间选择器（支持选择日期与时分）。
-- **人数上限**：快捷选择 `2 / 3 / 4 / 5` 人；切换游戏时自动带出该游戏的默认人数，仍可手动调整。
+- **人数上限**：快捷选择 `2 / 3 / 4 / 5` 人 + **`自定义`（2~20 人步进器/输入）**；切换游戏时自动带出该游戏的默认人数，仍可手动调整。
 - **备注**（可选，≤ 40 字）：例如「大乱斗娱乐」「机密摸金缺一个」。
 - 提交后自动将房主加入正式坑位（`joined`），并直接跳转到新创建的**房间详情页**，提示一键转发到微信群。
 
@@ -93,6 +93,9 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 | `nickName` | string | 昵称 / 游戏常用称呼 |
 | `avatarUrl` | string | 头像（云存储 `fileID` 或临时默认头像标识） |
 | `customGames` | array | 自定义游戏列表：`[{ id, name, defaultSize, createdAt }]` |
+| `defaultGameName` | string | 个人默认游戏名称（发起约局自动预选） |
+| `defaultPlayers` | number | 个人默认人数上限（`2~20`） |
+| `gameSizeOverrides` | object | 按游戏名保存的个人默认人数覆盖映射（支持预设与自定义游戏） |
 | `updatedAt` | date | 最后更新时间 |
 
 - 建议权限：仅创建者/本人可读写（写操作统一走 `userProfile` 云函数）。
@@ -109,7 +112,7 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 | `gameName` | string | 游戏名称快照（如 `三角洲` / `LOL` / `瓦` / 自定义名） |
 | `startTime` | date | 计划开黑时间（`isImmediate=true` 时取创建时刻） |
 | `isImmediate` | boolean | 是否为「马上开」 |
-| `maxPlayers` | number | 人数上限（V1 限制 `2 ~ 5`） |
+| `maxPlayers` | number | 人数上限（支持 `2 ~ 20`，快捷 `2~5` 人 + 自定义） |
 | `note` | string | 房间备注（≤ 40 字） |
 | `status` | string | `open`（招人中）\| `checking`（点名中）\| `finished`（已结束）\| `cancelled`（已解散） |
 | `readyCheckRound` | number | Ready 点名轮次号，初始 `0`，每次发起点名 `+1` |
@@ -134,6 +137,10 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 | `joinedAt` | date | 首次进入 `joined`/`waitlist` 或重新上车的时间（用于候补先后排序） |
 | `readyRound` | number | 最近一次确认 Ready 的轮次号；`readyRound === rooms.readyCheckRound && rooms.readyCheckRound > 0` 即本轮已 Ready |
 | `readyAt` | date \| null | 最近一次确认 Ready 的时间 |
+| `reminderEnabled` | boolean | 是否已授权并等待发送开黑前订阅消息提醒 |
+| `remindBeforeMinutes` | number | 提前提醒分钟数（默认 `10`，支持 `5/10/15/30`） |
+| `remindedAt` | date \| null | 本场提醒已发送时间 |
+| `remindedStartTime` | string \| null | 已发送提醒对应的开黑时间快照（房主改期后自动重新触发） |
 | `updatedAt` | date | 最后更新时间 |
 
 - 建议索引：`roomId + state + joinedAt`、`openid + updatedAt`。
@@ -171,6 +178,7 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 - `update`：更新 `nickName`、`avatarUrl`（可选同步更新进行中房间内的本人快照）。
 - `addCustomGame`：校验名称非空且不与内置/已有重名、`defaultSize` 在 `2~5` 之间，追加到 `customGames`。
 - `removeCustomGame`：按 `id` 删除个人自定义游戏。
+- `setDefaults`：保存个人默认游戏（`defaultGameName`）、默认人数（`defaultPlayers`）及对应游戏的默认人数覆盖（`gameSizeOverrides`）。
 
 ### 4.2 `roomAction`
 通过 `event.action` 分发：
@@ -191,6 +199,11 @@ V1 共包含 **3 个核心页面** + **1 个轻量资料设置弹窗**，聚焦�
 - `joinByCode`：先按 `inviteCode` 查出 `squadId`，再在事务内用 `doc()` 写入 `squad_members` 并递增 `memberCount`。
 - `leaveSquad`：非队长退出小队并递减人数。
 - `dissolveSquad`：队长解散小队并清理小队成员关系。
+
+### 4.4 `sendReminders`（定时触发云函数）
+- 模板 ID：`52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o`（日程提醒 9296：`thing1` 活动名称 / `time2` 北京时间 / `thing4` 备注说明）。
+- `config.json` 配置 `subscribeMessage.send` 权限与每分钟定时触发器 `0 */1 * * * * *`。
+- 扫描 `open`/`checking` 且非「马上开」的车队，对 `reminderEnabled = true` 的已上车成员在 `startTime - remindBeforeMinutes` 到达时推送服务通知（`MP_STATE` 默认 `'trial'`）。
 
 ---
 

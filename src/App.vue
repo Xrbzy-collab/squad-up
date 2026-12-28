@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { onLaunch } from '@dcloudio/uni-app'
+import { onLaunch, onShow } from '@dcloudio/uni-app'
 import { dataService } from '@/services/dataService'
+import { markAppForeground } from '@/utils/clipboard'
 
 onLaunch(() => {
   dataService.init()
+})
+
+onShow(() => {
+  markAppForeground()
 })
 </script>
 

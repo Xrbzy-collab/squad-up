@@ -50,6 +50,9 @@ export interface UserProfile {
   nickName: string
   avatarUrl: string
   customGames: CustomGame[]
+  defaultGameName?: string
+  defaultPlayers?: number
+  gameSizeOverrides?: Record<string, number>
   updatedAt: string
 }
 
@@ -85,6 +88,9 @@ export interface RoomMember {
   joinedAt: string
   readyRound: number
   readyAt: string | null
+  reminderEnabled?: boolean
+  remindBeforeMinutes?: number
+  remindedAt?: string | null
   updatedAt: string
 }
 
@@ -105,6 +111,8 @@ export interface CreateRoomInput {
   maxPlayers: number
   note: string
   squadId?: string
+  reminderEnabled?: boolean
+  remindBeforeMinutes?: number
 }
 
 export interface UpdateRoomInput {
@@ -119,6 +127,14 @@ export interface UpdateStateInput {
   roomId: string
   state: ActionMemberState
   maybeNote?: string
+  reminderEnabled?: boolean
+  remindBeforeMinutes?: number
+}
+
+export interface UpdateReminderInput {
+  roomId: string
+  reminderEnabled: boolean
+  remindBeforeMinutes: number
 }
 
 export interface UpdateStateResult {
@@ -136,4 +152,9 @@ export interface UpdateProfileInput {
 export interface AddCustomGameInput {
   name: string
   defaultSize: number
+}
+
+export interface SetUserDefaultsInput {
+  defaultGameName: string
+  defaultPlayers: number
 }

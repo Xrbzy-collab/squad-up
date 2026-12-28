@@ -122,6 +122,7 @@ import { MAX_SQUAD_NAME_LENGTH } from '@/config/app'
 import { dataService } from '@/services/dataService'
 import type { Squad } from '@/types/squad'
 import { buildSquadInviteText } from '@/utils/time'
+import { markClipboardHandled } from '@/utils/clipboard'
 
 const props = defineProps<{
   visible: boolean
@@ -168,6 +169,7 @@ function ensureProfile(): boolean {
 }
 
 function onCopyCode(code: string) {
+  markClipboardHandled('squad', code)
   uni.setClipboardData({
     data: code,
     success: () => uni.showToast({ title: `已复制口令 ${code}`, icon: 'success' }),
@@ -175,6 +177,7 @@ function onCopyCode(code: string) {
 }
 
 function onCopyInvite(squad: Squad) {
+  markClipboardHandled('squad', squad.inviteCode)
   uni.setClipboardData({
     data: buildSquadInviteText(squad),
     success: () => uni.showToast({ title: '已复制，去群里粘贴吧', icon: 'success' }),

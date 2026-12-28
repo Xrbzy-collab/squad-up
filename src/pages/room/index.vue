@@ -142,6 +142,49 @@
         </view>
       </view>
 
+      <!-- 开黑前微信提醒设置 -->
+      <view
+        v-if="isRoomActive && !room.isImmediate && (myMember?.state === 'joined' || myMember?.state === 'waitlist')"
+        class="card remind-card"
+      >
+        <view class="remind-card-top">
+          <view class="section-title">开黑前微信提醒</view>
+          <view
+            class="remind-status-tag"
+            :class="myMember.reminderEnabled ? 'remind-on' : myMember.remindedAt ? 'remind-sent' : 'remind-off'"
+          >
+            {{
+              myMember.reminderEnabled
+                ? `已开启 · 提前 ${myMember.remindBeforeMinutes || 10} 分`
+                : myMember.remindedAt
+                  ? '本场已发送'
+                  : '未开启'
+            }}
+          </view>
+        </view>
+        <view class="remind-option-row">
+          <view
+            v-for="m in remindBeforeOptions"
+            :key="m"
+            class="remind-option-chip"
+            :class="{
+              'remind-option-active':
+                myMember.reminderEnabled && (myMember.remindBeforeMinutes || 10) === m,
+            }"
+            @tap="onSetReminderMinutes(m)"
+          >
+            提前 {{ m }} 分
+          </view>
+          <view
+            class="remind-option-chip"
+            :class="{ 'remind-option-off': !myMember.reminderEnabled }"
+            @tap="onSetReminderMinutes(0)"
+          >
+            关闭
+          </view>
+        </view>
+      </view>
+
       <!-- 正式车位 -->
       <view class="card">
         <view class="list-head">
@@ -275,20 +318,42 @@
         <view class="modal-title">修改车队信息</view>
 
         <view class="field">
-          <view class="field-label">人数上限（扩编会自动提拔候补）</view>
+          <view class="field-label">人数上限（扩编会自动提拔候补，当前 {{ editMaxPlayers }} 人）</view>
           <view class="count-row">
             <view
               v-for="cnt in quickPlayerCounts"
               :key="cnt"
               class="count-chip"
               :class="{
-                'count-chip-active': editMaxPlayers === cnt,
+                'count-chip-active': !editCustomCountMode && editMaxPlayers === cnt,
                 'count-chip-disabled': cnt < room.joinedCount,
               }"
               @tap="pickEditMaxPlayers(cnt)"
             >
               <text>{{ cnt }}人</text>
             </view>
+            <view
+              class="count-chip"
+              :class="{ 'count-chip-active': editCustomCountMode }"
+              @tap="enableEditCustomCount"
+            >
+              <text>自定义</text>
+            </view>
+          </view>
+          <view v-if="editCustomCountMode" class="stepper-wrap">
+            <view class="stepper">
+              <view class="stepper-btn" @tap="stepEditMaxPlayers(-1)">−</view>
+              <input
+                v-model="editCountDraft"
+                class="stepper-input"
+                type="number"
+                :maxlength="2"
+                @input="onEditCountInput"
+                @blur="commitEditCount"
+              />
+              <view class="stepper-btn" @tap="stepEditMaxPlayers(1)">+</view>
+            </view>
+            <text class="stepper-hint">范围 {{ Math.max(minPlayersLimit, room.joinedCount) }}~{{ maxPlayersLimit }} 人</text>
           </view>
         </view>
 
@@ -356,7 +421,10 @@ import ProfileModal from '@/components/ProfileModal.vue'
 import {
   MAX_MAYBE_NOTE_LENGTH,
   MAX_NOTE_LENGTH,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   QUICK_PLAYER_COUNTS,
+  REMIND_BEFORE_OPTIONS,
   STATUS_LABEL_MAP,
 } from '@/config/app'
 import { dataService, isMockMode } from '@/services/dataService'
@@ -369,8 +437,17 @@ import {
   formatTimeInputValue,
   parseDateTime,
 } from '@/utils/time'
+import { markClipboardHandled } from '@/utils/clipboard'
+import {
+  getPreferredRemindMinutes,
+  requestReminderSubscribe,
+  savePreferredRemindMinutes,
+} from '@/utils/reminder'
 
 const quickPlayerCounts = QUICK_PLAYER_COUNTS
+const remindBeforeOptions = REMIND_BEFORE_OPTIONS
+const minPlayersLimit = MIN_PLAYERS
+const maxPlayersLimit = MAX_PLAYERS
 const maxNoteLength = MAX_NOTE_LENGTH
 const maxMaybeNoteLength = MAX_MAYBE_NOTE_LENGTH
 
@@ -390,6 +467,8 @@ const draftMaybeNote = ref('')
 
 const editModalVisible = ref(false)
 const editMaxPlayers = ref(5)
+const editCustomCountMode = ref(false)
+const editCountDraft = ref('5')
 const editIsImmediate = ref(false)
 const editDate = ref(formatDateInputValue(new Date()))
 const editTime = ref(formatTimeInputValue(new Date()))
@@ -553,16 +632,21 @@ onShareAppMessage(() => {
 
 function onCopyRoomCode() {
   if (!room.value?.roomCode) return
+  const code = room.value.roomCode
+  markClipboardHandled('room', code)
   uni.setClipboardData({
-    data: room.value.roomCode,
+    data: code,
     success: () => {
-      uni.showToast({ title: `已复制房间号 ${room.value!.roomCode}`, icon: 'success' })
+      uni.showToast({ title: `已复制房间号 ${code}`, icon: 'success' })
     },
   })
 }
 
 function onCopyInvite() {
   if (!room.value) return
+  if (room.value.roomCode) {
+    markClipboardHandled('room', room.value.roomCode)
+  }
   uni.setClipboardData({
     data: buildInviteCopyText(room.value, readyCount.value),
     success: () => {
@@ -603,7 +687,11 @@ function onProfileSaved(profile: UserProfile) {
   }
 }
 
-async function runStateUpdate(state: ActionMemberState, maybeNote = '') {
+async function runStateUpdate(
+  state: ActionMemberState,
+  maybeNote = '',
+  reminderOpt?: { reminderEnabled: boolean; remindBeforeMinutes: number },
+) {
   if (!room.value || actionLoading.value) return
   actionLoading.value = true
   try {
@@ -611,6 +699,8 @@ async function runStateUpdate(state: ActionMemberState, maybeNote = '') {
       roomId: room.value._id,
       state,
       maybeNote,
+      reminderEnabled: reminderOpt?.reminderEnabled,
+      remindBeforeMinutes: reminderOpt?.remindBeforeMinutes,
     })
     if (res.finalState === 'waitlist' && state === 'joined') {
       uni.showToast({ title: '已满员，已加入候补队列', icon: 'none' })
@@ -633,8 +723,65 @@ async function runStateUpdate(state: ActionMemberState, maybeNote = '') {
   }
 }
 
-function onSelectState(state: ActionMemberState) {
+async function onSelectState(state: ActionMemberState) {
+  if (
+    state === 'joined' &&
+    room.value &&
+    !room.value.isImmediate &&
+    myMember.value?.state !== 'joined' &&
+    myMember.value?.state !== 'waitlist' &&
+    user.value?.nickName?.trim()
+  ) {
+    const prefMin = getPreferredRemindMinutes()
+    if (prefMin > 0) {
+      // 必须在点击手势内直接触发订阅授权
+      const subRes = await requestReminderSubscribe()
+      await runStateUpdate(state, '', {
+        reminderEnabled: subRes === 'accept',
+        remindBeforeMinutes: prefMin,
+      })
+      return
+    }
+  }
   ensureProfileThen(() => runStateUpdate(state))
+}
+
+async function onSetReminderMinutes(minutes: number) {
+  if (!room.value || actionLoading.value) return
+  let reminderEnabled = false
+  if (minutes > 0) {
+    const subRes = await requestReminderSubscribe()
+    if (subRes === 'reject') {
+      uni.showToast({ title: '你取消了微信通知授权，无法发送提醒', icon: 'none' })
+      return
+    }
+    reminderEnabled = subRes === 'accept'
+    if (subRes === 'unsupported') {
+      reminderEnabled = true
+    }
+  }
+  savePreferredRemindMinutes(minutes)
+  actionLoading.value = true
+  try {
+    await dataService.updateReminder({
+      roomId: room.value._id,
+      reminderEnabled,
+      remindBeforeMinutes: minutes > 0 ? minutes : 10,
+    })
+    const fresh = await dataService.getRoomDetail(room.value._id)
+    applyDetail(fresh)
+    uni.showToast({
+      title: minutes > 0 ? `已设为提前 ${minutes} 分钟提醒` : '已关闭本场提醒',
+      icon: 'none',
+    })
+  } catch (err) {
+    uni.showToast({
+      title: err instanceof Error ? err.message : '设置提醒失败',
+      icon: 'none',
+    })
+  } finally {
+    actionLoading.value = false
+  }
 }
 
 function openMaybeModal() {
@@ -699,6 +846,8 @@ async function onConfirmReady() {
 function openEditModal() {
   if (!room.value) return
   editMaxPlayers.value = room.value.maxPlayers
+  editCustomCountMode.value = room.value.maxPlayers > 5
+  editCountDraft.value = String(room.value.maxPlayers)
   editIsImmediate.value = room.value.isImmediate
   const dt = new Date(room.value.startTime)
   editDate.value = formatDateInputValue(Number.isNaN(dt.getTime()) ? new Date() : dt)
@@ -713,7 +862,54 @@ function pickEditMaxPlayers(cnt: number) {
     uni.showToast({ title: `当前已有 ${room.value.joinedCount} 人上车`, icon: 'none' })
     return
   }
+  editCustomCountMode.value = false
   editMaxPlayers.value = cnt
+  editCountDraft.value = String(cnt)
+}
+
+function enableEditCustomCount() {
+  if (!room.value) return
+  editCustomCountMode.value = true
+  const minAllowed = Math.max(minPlayersLimit, room.value.joinedCount)
+  if (editMaxPlayers.value <= 5) {
+    editMaxPlayers.value = Math.max(minAllowed, 6)
+  } else {
+    editMaxPlayers.value = Math.max(minAllowed, Math.min(maxPlayersLimit, editMaxPlayers.value))
+  }
+  editCountDraft.value = String(editMaxPlayers.value)
+}
+
+function stepEditMaxPlayers(delta: number) {
+  if (!room.value) return
+  const minAllowed = Math.max(minPlayersLimit, room.value.joinedCount)
+  const next = Math.min(maxPlayersLimit, Math.max(minAllowed, editMaxPlayers.value + delta))
+  editMaxPlayers.value = next
+  editCountDraft.value = String(next)
+}
+
+function onEditCountInput(event: unknown) {
+  const detail = (event as { detail?: { value?: string } })?.detail
+  const val = detail && detail.value !== undefined ? detail.value : editCountDraft.value
+  editCountDraft.value = String(val)
+  if (!room.value) return
+  const parsed = Number(val)
+  const minAllowed = Math.max(minPlayersLimit, room.value.joinedCount)
+  if (Number.isFinite(parsed) && parsed >= minAllowed && parsed <= maxPlayersLimit) {
+    editMaxPlayers.value = Math.round(parsed)
+  }
+}
+
+function commitEditCount() {
+  if (!room.value) return
+  const minAllowed = Math.max(minPlayersLimit, room.value.joinedCount)
+  const parsed = Number(editCountDraft.value)
+  if (!Number.isFinite(parsed) || editCountDraft.value.trim() === '') {
+    editCountDraft.value = String(editMaxPlayers.value)
+    return
+  }
+  const clamped = Math.min(maxPlayersLimit, Math.max(minAllowed, Math.round(parsed)))
+  editMaxPlayers.value = clamped
+  editCountDraft.value = String(clamped)
 }
 
 function onEditDateChange(event: unknown) {
@@ -728,6 +924,23 @@ function onEditTimeChange(event: unknown) {
 
 async function onSaveEdit() {
   if (!room.value || actionLoading.value) return
+  if (editCustomCountMode.value) {
+    const minAllowed = Math.max(minPlayersLimit, room.value.joinedCount)
+    const parsed = Number(editCountDraft.value)
+    if (
+      editCountDraft.value.trim() === '' ||
+      !Number.isFinite(parsed) ||
+      parsed < minAllowed ||
+      parsed > maxPlayersLimit
+    ) {
+      uni.showToast({
+        title: `人数上限需在 ${minAllowed}~${maxPlayersLimit} 人之间`,
+        icon: 'none',
+      })
+      return
+    }
+    editMaxPlayers.value = Math.round(parsed)
+  }
   actionLoading.value = true
   try {
     const startTime = editIsImmediate.value
@@ -1091,6 +1304,64 @@ function goHome() {
   color: #9ca3af;
 }
 
+.remind-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.remind-status-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 14rpx;
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+.remind-on {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.remind-sent {
+  background-color: #e0f2fe;
+  color: #0369a1;
+}
+
+.remind-off {
+  background-color: #f3f4f6;
+  color: #6b7280;
+}
+
+.remind-option-row {
+  margin-top: 16rpx;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.remind-option-chip {
+  padding: 10rpx 18rpx;
+  border-radius: 16rpx;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #374151;
+}
+
+.remind-option-active {
+  background-color: #dcfce7;
+  border-color: #22c55e;
+  color: #15803d;
+}
+
+.remind-option-off {
+  background-color: #f3f4f6;
+  border-color: #d1d5db;
+  color: #6b7280;
+}
+
 .list-head {
   display: flex;
   align-items: center;
@@ -1370,6 +1641,52 @@ function goHome() {
 
 .count-chip-disabled {
   opacity: 0.4;
+}
+
+.stepper-wrap {
+  margin-top: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  border-radius: 14rpx;
+  overflow: hidden;
+}
+
+.stepper-btn {
+  width: 64rpx;
+  height: 62rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #1e1b4b;
+}
+
+.stepper-input {
+  width: 88rpx;
+  height: 62rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1e1b4b;
+  background-color: #ffffff;
+  border-left: 2rpx solid #e5e7eb;
+  border-right: 2rpx solid #e5e7eb;
+}
+
+.stepper-hint {
+  font-size: 22rpx;
+  color: #6b7280;
 }
 
 .edit-time-toggle {

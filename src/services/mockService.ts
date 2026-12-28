@@ -18,9 +18,11 @@ import type {
   RoomMember,
   RoomStatus,
   RoomWithMyState,
+  SetUserDefaultsInput,
   Squad,
   SquadMember,
   UpdateProfileInput,
+  UpdateReminderInput,
   UpdateRoomInput,
   UpdateStateInput,
   UpdateStateResult,
@@ -413,7 +415,7 @@ export const mockService = {
     roomListeners.forEach((_, roomId) => notifyRoom(seed, roomId))
   },
 
-  async getCurrentUser(): Promise<UserProfile> {
+  async getCurrentUser(_force = false): Promise<UserProfile> {
     await delay(30)
     const db = loadDb()
     return clone(getOrCreateMe(db))
@@ -486,7 +488,39 @@ export const mockService = {
     await delay(40)
     const db = loadDb()
     const me = getOrCreateMe(db)
+    const removed = me.customGames.find((g) => g.id === gameId)
     me.customGames = me.customGames.filter((g) => g.id !== gameId)
+    if (removed) {
+      if (me.defaultGameName === removed.name) {
+        me.defaultGameName = ''
+        me.defaultPlayers = 0
+      }
+      if (me.gameSizeOverrides && removed.name in me.gameSizeOverrides) {
+        const nextOverrides = { ...me.gameSizeOverrides }
+        delete nextOverrides[removed.name]
+        me.gameSizeOverrides = nextOverrides
+      }
+    }
+    me.updatedAt = new Date().toISOString()
+    saveDb(db)
+    return clone(me)
+  },
+
+  async setUserDefaults(input: SetUserDefaultsInput): Promise<UserProfile> {
+    await delay(40)
+    const defaultGameName = input.defaultGameName.trim().slice(0, MAX_GAME_NAME_LENGTH)
+    if (!defaultGameName) {
+      throw new Error('请先选择默认游戏')
+    }
+    const defaultPlayers = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, Math.round(input.defaultPlayers)))
+    const db = loadDb()
+    const me = getOrCreateMe(db)
+    me.defaultGameName = defaultGameName
+    me.defaultPlayers = defaultPlayers
+    me.gameSizeOverrides = {
+      ...(me.gameSizeOverrides || {}),
+      [defaultGameName]: defaultPlayers,
+    }
     me.updatedAt = new Date().toISOString()
     saveDb(db)
     return clone(me)
@@ -513,6 +547,16 @@ export const mockService = {
           members,
         })
       })
+  },
+
+  async findSquadByCode(inviteCode: string): Promise<Squad | null> {
+    await delay(40)
+    const cleanCode = inviteCode.trim()
+    if (!/^\d{6}$/.test(cleanCode)) return null
+    const db = loadDb()
+    const squad = db.squads.find((s) => s.inviteCode === cleanCode)
+    if (!squad) return null
+    return clone(squad)
   },
 
   async createSquad(name: string): Promise<Squad> {
@@ -772,6 +816,9 @@ export const mockService = {
       joinedAt: now,
       readyRound: 0,
       readyAt: null,
+      reminderEnabled: !input.isImmediate && Boolean(input.reminderEnabled),
+      remindBeforeMinutes: input.remindBeforeMinutes || 10,
+      remindedAt: null,
       updatedAt: now,
     }
 
@@ -828,6 +875,13 @@ export const mockService = {
           existing.nickName = me.nickName
           existing.avatarUrl = me.avatarUrl
           existing.joinedAt = now
+          if (typeof input.reminderEnabled === 'boolean') {
+            existing.reminderEnabled = !room.isImmediate && input.reminderEnabled
+          }
+          if (input.remindBeforeMinutes) {
+            existing.remindBeforeMinutes = Math.min(60, Math.max(1, Math.round(input.remindBeforeMinutes)))
+          }
+          existing.remindedAt = null
           existing.updatedAt = now
           resultMember = existing
         } else {
@@ -842,6 +896,9 @@ export const mockService = {
             joinedAt: now,
             readyRound: 0,
             readyAt: null,
+            reminderEnabled: !room.isImmediate && Boolean(input.reminderEnabled),
+            remindBeforeMinutes: input.remindBeforeMinutes || 10,
+            remindedAt: null,
             updatedAt: now,
           }
           db.members.push(created)
@@ -862,6 +919,7 @@ export const mockService = {
         existing.maybeNote = maybeNote
         existing.nickName = me.nickName
         existing.avatarUrl = me.avatarUrl
+        existing.reminderEnabled = false
         existing.updatedAt = now
         resultMember = existing
       } else {
@@ -984,6 +1042,29 @@ export const mockService = {
       room: clone(room),
       members: clone(db.members.filter((m) => m.roomId === room._id)),
     }
+  },
+
+  async updateReminder(input: UpdateReminderInput): Promise<RoomMember> {
+    await delay(50)
+    const db = loadDb()
+    const room = db.rooms.find((r) => r._id === input.roomId)
+    if (!room) throw new Error('房间不存在')
+    if (room.isImmediate) throw new Error('马上开的局无需定时提醒')
+    const member = db.members.find(
+      (m) => m.roomId === input.roomId && m.openid === MOCK_ME_OPENID,
+    )
+    if (!member || (member.state !== 'joined' && member.state !== 'waitlist')) {
+      throw new Error('请先上车或候补后再设置提醒')
+    }
+    member.reminderEnabled = Boolean(input.reminderEnabled)
+    member.remindBeforeMinutes = Math.min(60, Math.max(1, Math.round(input.remindBeforeMinutes || 10)))
+    if (member.reminderEnabled) {
+      member.remindedAt = null
+    }
+    member.updatedAt = new Date().toISOString()
+    saveDb(db)
+    notifyRoom(db, input.roomId)
+    return clone(member)
   },
 
   async closeRoom(roomId: string, status: Extract<RoomStatus, 'finished' | 'cancelled'>): Promise<Room> {

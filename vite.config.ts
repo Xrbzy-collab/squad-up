@@ -52,4 +52,7 @@ function copyCloudFunctionsPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [uni(), copyCloudFunctionsPlugin()],
+  build: {
+    target: 'es2015',
+  },
 })

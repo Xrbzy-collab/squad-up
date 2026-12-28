@@ -4,7 +4,7 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 
 const db = cloud.database()
 const MIN_PLAYERS = 2
-const MAX_PLAYERS = 5
+const MAX_PLAYERS = 20
 const MAX_NOTE_LENGTH = 40
 const MAX_MAYBE_NOTE_LENGTH = 20
 
@@ -142,6 +142,9 @@ exports.main = async (event) => {
 
       const added = await db.collection('rooms').add({ data: roomData })
       const roomId = added._id
+      const rawRemind = Math.round(Number(event.remindBeforeMinutes || 10))
+      const remindBeforeMinutes = Math.min(60, Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10))
+      const reminderEnabled = !isImmediate && Boolean(event.reminderEnabled)
       const memberData = {
         roomId,
         openid: OPENID,
@@ -152,6 +155,10 @@ exports.main = async (event) => {
         joinedAt: now,
         readyRound: 0,
         readyAt: null,
+        reminderEnabled,
+        remindBeforeMinutes,
+        remindedAt: null,
+        remindedStartTime: null,
         updatedAt: now,
       }
       await db.collection('room_members').doc(`${roomId}_${OPENID}`).set({ data: memberData })
@@ -215,6 +222,12 @@ exports.main = async (event) => {
           } else {
             const nextState = joinedCount < Number(room.maxPlayers || 5) ? 'joined' : 'waitlist'
             finalState = nextState
+            const hasRemindInput = typeof event.reminderEnabled === 'boolean'
+            const rawRemind = Math.round(
+              Number(event.remindBeforeMinutes || (existing && existing.remindBeforeMinutes) || 10),
+            )
+            const remindBeforeMinutes = Math.min(60, Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10))
+            const reminderEnabled = !room.isImmediate && hasRemindInput ? event.reminderEnabled : false
             const docData = {
               roomId,
               openid: OPENID,
@@ -225,6 +238,10 @@ exports.main = async (event) => {
               joinedAt: now,
               readyRound: existing ? Number(existing.readyRound || 0) : 0,
               readyAt: existing ? existing.readyAt || null : null,
+              reminderEnabled,
+              remindBeforeMinutes,
+              remindedAt: null,
+              remindedStartTime: null,
               updatedAt: now,
             }
             await tx.collection('room_members').doc(memberId).set({ data: docData })
@@ -251,6 +268,10 @@ exports.main = async (event) => {
             joinedAt: existing && existing.joinedAt ? existing.joinedAt : now,
             readyRound: existing ? Number(existing.readyRound || 0) : 0,
             readyAt: existing ? existing.readyAt || null : null,
+            reminderEnabled: false,
+            remindBeforeMinutes: existing && existing.remindBeforeMinutes ? Number(existing.remindBeforeMinutes) : 10,
+            remindedAt: existing ? existing.remindedAt || null : null,
+            remindedStartTime: existing ? existing.remindedStartTime || null : null,
             updatedAt: now,
           }
           await tx.collection('room_members').doc(memberId).set({ data: docData })
@@ -397,6 +418,39 @@ exports.main = async (event) => {
 
       const members = await fetchRoomMembers(roomId)
       return { ok: true, data: { room: updatedRoom, members } }
+    }
+
+    if (action === 'updateReminder') {
+      const roomId = String(event.roomId || '')
+      if (!roomId) return { ok: false, error: '缺少房间 ID' }
+      const room = await getDocOrNull(db, 'rooms', roomId)
+      if (!room) return { ok: false, error: '房间不存在' }
+      if (room.status === 'finished' || room.status === 'cancelled') {
+        return { ok: false, error: '该车队已结束' }
+      }
+      if (room.isImmediate) {
+        return { ok: false, error: '马上开的局无需定时提醒' }
+      }
+      const memberId = `${roomId}_${OPENID}`
+      const member = await getDocOrNull(db, 'room_members', memberId)
+      if (!member || (member.state !== 'joined' && member.state !== 'waitlist')) {
+        return { ok: false, error: '请先上车或候补后再设置提醒' }
+      }
+      const rawRemind = Math.round(Number(event.remindBeforeMinutes || 10))
+      const remindBeforeMinutes = Math.min(60, Math.max(1, Number.isFinite(rawRemind) ? rawRemind : 10))
+      const reminderEnabled = Boolean(event.reminderEnabled)
+      const now = new Date().toISOString()
+      const patch = {
+        reminderEnabled,
+        remindBeforeMinutes,
+        updatedAt: now,
+      }
+      if (reminderEnabled) {
+        patch.remindedAt = null
+        patch.remindedStartTime = null
+      }
+      await db.collection('room_members').doc(memberId).update({ data: patch })
+      return { ok: true, data: { ...member, ...patch } }
     }
 
     if (action === 'closeRoom') {

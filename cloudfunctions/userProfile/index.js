@@ -5,7 +5,7 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 const db = cloud.database()
 const PRESET_NAMES = ['三角洲', 'LOL', '瓦']
 const MIN_PLAYERS = 2
-const MAX_PLAYERS = 5
+const MAX_PLAYERS = 20
 const MAX_GAME_NAME_LENGTH = 12
 const MAX_NICKNAME_LENGTH = 16
 
@@ -24,7 +24,21 @@ function makeDefaultUser(openid) {
     nickName: '',
     avatarUrl: '',
     customGames: [],
+    defaultGameName: '',
+    defaultPlayers: 0,
+    gameSizeOverrides: {},
     updatedAt: new Date().toISOString(),
+  }
+}
+
+function getDefaultsFields(existing) {
+  return {
+    defaultGameName: existing && existing.defaultGameName ? String(existing.defaultGameName) : '',
+    defaultPlayers: existing && existing.defaultPlayers ? Number(existing.defaultPlayers) : 0,
+    gameSizeOverrides:
+      existing && existing.gameSizeOverrides && typeof existing.gameSizeOverrides === 'object'
+        ? { ...existing.gameSizeOverrides }
+        : {},
   }
 }
 
@@ -48,12 +62,16 @@ exports.main = async (event) => {
         return { ok: false, error: '请输入昵称' }
       }
       const avatarUrl = String(event.avatarUrl || '')
+      if (avatarUrl.length > 220000) {
+        return { ok: false, error: '头像图片过大，请换一张小一点的图片' }
+      }
       const now = new Date().toISOString()
       const existing = await getDocOrNull('users', OPENID)
       const nextDoc = {
         nickName,
         avatarUrl: avatarUrl || (existing ? existing.avatarUrl : ''),
         customGames: existing && Array.isArray(existing.customGames) ? existing.customGames : [],
+        ...getDefaultsFields(existing),
         updatedAt: now,
       }
       await db.collection('users').doc(OPENID).set({ data: nextDoc })
@@ -137,6 +155,7 @@ exports.main = async (event) => {
         nickName: existing.nickName || '',
         avatarUrl: existing.avatarUrl || '',
         customGames: [...customGames, newGame],
+        ...getDefaultsFields(existing),
         updatedAt: now,
       }
       await db.collection('users').doc(OPENID).set({ data: nextDoc })
@@ -150,11 +169,50 @@ exports.main = async (event) => {
       }
       const existing = (await getDocOrNull('users', OPENID)) || makeDefaultUser(OPENID)
       const customGames = Array.isArray(existing.customGames) ? existing.customGames : []
+      const removed = customGames.find((g) => g.id === gameId)
+      const defaults = getDefaultsFields(existing)
+      if (removed) {
+        if (defaults.defaultGameName === removed.name) {
+          defaults.defaultGameName = ''
+          defaults.defaultPlayers = 0
+        }
+        if (defaults.gameSizeOverrides && removed.name in defaults.gameSizeOverrides) {
+          delete defaults.gameSizeOverrides[removed.name]
+        }
+      }
       const now = new Date().toISOString()
       const nextDoc = {
         nickName: existing.nickName || '',
         avatarUrl: existing.avatarUrl || '',
         customGames: customGames.filter((g) => g.id !== gameId),
+        ...defaults,
+        updatedAt: now,
+      }
+      await db.collection('users').doc(OPENID).set({ data: nextDoc })
+      return { ok: true, data: { _id: OPENID, ...nextDoc } }
+    }
+
+    if (action === 'setDefaults') {
+      const defaultGameName = String(event.defaultGameName || '').trim().slice(0, MAX_GAME_NAME_LENGTH)
+      if (!defaultGameName) {
+        return { ok: false, error: '请先选择默认游戏' }
+      }
+      const rawPlayers = Math.round(Number(event.defaultPlayers || 5))
+      const defaultPlayers = Math.min(MAX_PLAYERS, Math.max(MIN_PLAYERS, rawPlayers))
+      const existing = (await getDocOrNull('users', OPENID)) || makeDefaultUser(OPENID)
+      const defaults = getDefaultsFields(existing)
+      const nextOverrides = {
+        ...defaults.gameSizeOverrides,
+        [defaultGameName]: defaultPlayers,
+      }
+      const now = new Date().toISOString()
+      const nextDoc = {
+        nickName: existing.nickName || '',
+        avatarUrl: existing.avatarUrl || '',
+        customGames: Array.isArray(existing.customGames) ? existing.customGames : [],
+        defaultGameName,
+        defaultPlayers,
+        gameSizeOverrides: nextOverrides,
         updatedAt: now,
       }
       await db.collection('users').doc(OPENID).set({ data: nextDoc })

@@ -27,6 +27,12 @@
   - 首页支持创建小队、输 6 位口令加入、按小队筛选车队；「全部」视图自动拉取所在小队的全部进行中车队
   - 发车页支持选择绑定小队（默认沿用首页选中）；房间页与车队卡片展示所属小队标签
   - 禁用 `manifest.json` 中微信开发者工具二次编译（`es6`/`postcss`/`minified`: `false`），避免热重载缓存错位
+- 修复云存储未开通导致的头像保存报错（`Storage bucket not exist`）：`uploadAvatarIfNeeded` 在 `uploadFile` 失败时自动压缩图片并回退为 Base64 Data URI 写入用户资料，`userProfile` 云函数同步增加体积保护
+- 优化首页切换小队速度与过渡手感：`cloudService` 缓存当前用户免除重复云函数调用，「全部」视图同时拉取小队近期全部车队；首页改为 0ms 本地筛选 + `loadSeq` 防竞态静默刷新 + 平滑过渡动画（`.squad-pill` / `.tab-item` 缓动与列表 `fadeSlideIn`）
+- 新增剪贴板口令自动识别（`src/utils/clipboard.ts`）：仅在从微信切回小程序前台（`App.onShow`）时读取一次（内部页面返回不重复触发）；识别成功后在首页顶部展示**无遮罩轻提示条**并支持一键入队/进房，已处理与自己复制的口令自动去重
+- 扩充人数上限支持自定义（`2~20` 人）：发车页「几人车」、添加新游戏弹窗、房主「修改车队信息」弹窗均新增「自定义」+ 步进器，`roomAction` / `userProfile` 云函数同步放宽 `MAX_PLAYERS = 20`
+- 新增个人发车默认值配置：发车页支持「设为我的默认」（保存默认「玩什么」+「几人车」及按游戏记住人数覆盖 `gameSizeOverrides`），本地缓存 0ms 预填 + 云端 `userProfile.setDefaults` 跨设备持久化
+- 接入开黑前微信一次性订阅消息提醒（模板 `52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o`）：默认提前 `10` 分钟（可选 `5/10/15/30` 分或关闭）；新增定时云函数 `sendReminders`（每分钟触发器 + `subscribeMessage.send` + UTC+8 时间格式化 + 改期自动重提醒）
 
 ### 决策与踩坑
 - 仓库设为 `Private`，方便前期记录想法、试错与个人开发过程

@@ -19,16 +19,54 @@
         <view
           class="tab-item"
           :class="{ 'tab-item-active': currentTab === 'active' }"
-          @tap="currentTab = 'active'"
+          @tap="switchTab('active')"
         >
-          进行中 ({{ activeRooms.length }})
+          进行中 ({{ filteredActiveRooms.length }})
         </view>
         <view
           class="tab-item"
           :class="{ 'tab-item-active': currentTab === 'history' }"
-          @tap="currentTab = 'history'"
+          @tap="switchTab('history')"
         >
-          历史局 ({{ historyRooms.length }})
+          历史局 ({{ filteredHistoryRooms.length }})
+        </view>
+      </view>
+    </view>
+
+    <!-- 剪贴板口令轻提示条（无遮罩，不打断操作） -->
+    <view v-if="detectedInvite" class="invite-banner-wrap list-fade-in">
+      <view
+        class="invite-banner card"
+        :class="detectedInvite.type === 'squad' ? 'invite-banner-squad' : 'invite-banner-room'"
+      >
+        <view class="invite-banner-main">
+          <view class="invite-banner-top">
+            <view
+              class="invite-badge"
+              :class="detectedInvite.type === 'squad' ? 'badge-squad' : 'badge-room'"
+            >
+              {{ detectedInvite.type === 'squad' ? '小队邀请' : '开黑房间' }}
+            </view>
+            <text class="invite-banner-title">{{ detectedInviteTitle }}</text>
+          </view>
+          <view class="invite-banner-sub">{{ detectedInviteSubCompact }}</view>
+        </view>
+        <view class="invite-banner-actions">
+          <button
+            class="invite-cta"
+            :class="detectedInvite.type === 'squad' ? 'invite-cta-squad' : 'invite-cta-room'"
+            :disabled="handlingInvite"
+            @tap="confirmDetectedInvite"
+          >
+            {{
+              handlingInvite
+                ? '...'
+                : detectedInvite.type === 'squad'
+                  ? '加入'
+                  : '进房'
+            }}
+          </button>
+          <view class="invite-close" @tap="dismissDetectedInvite">×</view>
         </view>
       </view>
     </view>
@@ -91,7 +129,7 @@
     </view>
 
     <!-- 列表区 -->
-    <view class="list-wrap">
+    <view :key="listAnimKey" class="list-wrap list-fade-in">
       <view v-if="loading && displayedRooms.length === 0" class="empty-card card">
         <view class="empty-title">加载车队中...</view>
       </view>
@@ -198,13 +236,20 @@ import { MEMBER_STATE_LABEL_MAP, STATUS_LABEL_MAP } from '@/config/app'
 import { dataService, isMockMode } from '@/services/dataService'
 import type { Room, RoomWithMyState, Squad, UserProfile } from '@/types/squad'
 import { formatRoomTime } from '@/utils/time'
+import {
+  consumeForegroundCheck,
+  isClipboardHandled,
+  markClipboardHandled,
+  parseInviteFromText,
+  readClipboardText,
+} from '@/utils/clipboard'
 
 const demoMode = isMockMode
 const user = ref<UserProfile | null>(null)
 const squads = ref<Squad[]>([])
 const selectedSquadId = ref('')
-const activeRooms = ref<RoomWithMyState[]>([])
-const historyRooms = ref<RoomWithMyState[]>([])
+const allActiveRooms = ref<RoomWithMyState[]>([])
+const allHistoryRooms = ref<RoomWithMyState[]>([])
 const currentTab = ref<'active' | 'history'>('active')
 const loading = ref(false)
 const profileModalVisible = ref(false)
@@ -212,9 +257,49 @@ const squadModalVisible = ref(false)
 const squadModalTab = ref<'list' | 'join' | 'create'>('list')
 const joinCode = ref('')
 const joiningByCode = ref(false)
+const listAnimKey = ref(0)
+let loadSeq = 0
+let checkingClipboard = false
+let pendingActionAfterProfile: (() => void) | null = null
+
+type DetectedInvite =
+  | { type: 'squad'; code: string; squad: Squad }
+  | { type: 'room'; code: string; room: Room }
+
+const detectedInvite = ref<DetectedInvite | null>(null)
+const handlingInvite = ref(false)
+
+const detectedInviteTitle = computed(() => {
+  const item = detectedInvite.value
+  if (!item) return ''
+  if (item.type === 'squad') {
+    return `加入「${item.squad.name}」`
+  }
+  return `【${item.room.gameName}】${formatRoomTime(item.room.startTime, item.room.isImmediate)}`
+})
+
+const detectedInviteSubCompact = computed(() => {
+  const item = detectedInvite.value
+  if (!item) return ''
+  if (item.type === 'squad') {
+    return `口令 ${item.squad.inviteCode} · ${item.squad.memberCount} 人`
+  }
+  const notePart = item.room.note ? ` · ${item.room.note}` : ''
+  return `房间号 ${item.room.roomCode} · ${item.room.joinedCount}/${item.room.maxPlayers}${notePart}`
+})
+
+const filteredActiveRooms = computed(() => {
+  if (!selectedSquadId.value) return allActiveRooms.value
+  return allActiveRooms.value.filter((item) => item.room.squadId === selectedSquadId.value)
+})
+
+const filteredHistoryRooms = computed(() => {
+  if (!selectedSquadId.value) return allHistoryRooms.value
+  return allHistoryRooms.value.filter((item) => item.room.squadId === selectedSquadId.value)
+})
 
 const displayedRooms = computed(() =>
-  currentTab.value === 'active' ? activeRooms.value : historyRooms.value,
+  currentTab.value === 'active' ? filteredActiveRooms.value : filteredHistoryRooms.value,
 )
 
 const userInitial = computed(() => {
@@ -252,47 +337,85 @@ function progressPercent(room: Room): string {
   return `${Math.round(ratio * 100)}%`
 }
 
-async function loadData() {
-  loading.value = true
+function mergeRoomsBySquad(
+  existing: RoomWithMyState[],
+  incoming: RoomWithMyState[],
+  squadId: string,
+): RoomWithMyState[] {
+  if (!squadId) return incoming
+  const others = existing.filter((item) => item.room.squadId !== squadId)
+  return [...others, ...incoming]
+}
+
+async function refreshRoomsSilently(squadId?: string) {
+  const seq = ++loadSeq
   try {
-    const [me, mySquads] = await Promise.all([
+    const list = await dataService.listMyRooms(squadId || undefined)
+    if (seq !== loadSeq) return
+    const nextActive = squadId
+      ? mergeRoomsBySquad(allActiveRooms.value, list.active, squadId)
+      : list.active
+    const nextHistory = squadId
+      ? mergeRoomsBySquad(allHistoryRooms.value, list.history, squadId)
+      : list.history
+    allActiveRooms.value = nextActive.sort((a, b) => {
+      if (a.room.isImmediate !== b.room.isImmediate) return a.room.isImmediate ? -1 : 1
+      return new Date(a.room.startTime).getTime() - new Date(b.room.startTime).getTime()
+    })
+    allHistoryRooms.value = nextHistory
+      .sort((a, b) => new Date(b.room.updatedAt).getTime() - new Date(a.room.updatedAt).getTime())
+      .slice(0, 40)
+  } catch {
+    // silent background refresh
+  }
+}
+
+async function loadData(showLoader = true) {
+  const hasExisting = allActiveRooms.value.length > 0 || allHistoryRooms.value.length > 0
+  if (showLoader && !hasExisting) {
+    loading.value = true
+  }
+  const seq = ++loadSeq
+  try {
+    const [me, mySquads, list] = await Promise.all([
       dataService.getCurrentUser(),
       dataService.listMySquads(),
+      dataService.listMyRooms(),
     ])
+    if (seq !== loadSeq) return
     user.value = me
     squads.value = mySquads
     if (selectedSquadId.value && !mySquads.some((s) => s._id === selectedSquadId.value)) {
       selectedSquadId.value = ''
     }
-    const list = await dataService.listMyRooms(selectedSquadId.value || undefined)
-    activeRooms.value = list.active
-    historyRooms.value = list.history
+    allActiveRooms.value = list.active
+    allHistoryRooms.value = list.history
   } catch (err) {
-    uni.showToast({
-      title: err instanceof Error ? err.message : '加载失败',
-      icon: 'none',
-    })
+    if (showLoader && !hasExisting) {
+      uni.showToast({
+        title: err instanceof Error ? err.message : '加载失败',
+        icon: 'none',
+      })
+    }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
-async function selectSquad(squadId: string) {
+function selectSquad(squadId: string) {
   if (selectedSquadId.value === squadId) return
   selectedSquadId.value = squadId
-  loading.value = true
-  try {
-    const list = await dataService.listMyRooms(squadId || undefined)
-    activeRooms.value = list.active
-    historyRooms.value = list.history
-  } catch (err) {
-    uni.showToast({
-      title: err instanceof Error ? err.message : '筛选失败',
-      icon: 'none',
-    })
-  } finally {
-    loading.value = false
-  }
+  listAnimKey.value += 1
+  // 0ms 本地瞬切，后台静默同步最新数据
+  refreshRoomsSilently(squadId || undefined)
+}
+
+function switchTab(tab: 'active' | 'history') {
+  if (currentTab.value === tab) return
+  currentTab.value = tab
+  listAnimKey.value += 1
 }
 
 function openSquadModal(tab: 'list' | 'join' | 'create') {
@@ -312,12 +435,104 @@ function onSquadRequireProfile() {
   profileModalVisible.value = true
 }
 
-onShow(() => {
-  loadData()
+async function checkClipboardInvite() {
+  if (checkingClipboard) return
+  if (!consumeForegroundCheck()) return
+  if (profileModalVisible.value || squadModalVisible.value || detectedInvite.value) return
+  checkingClipboard = true
+  try {
+    const text = await readClipboardText()
+    const parsed = parseInviteFromText(text)
+    if (!parsed) return
+    if (isClipboardHandled(parsed.type, parsed.code)) return
+    if (profileModalVisible.value || squadModalVisible.value || detectedInvite.value) return
+
+    if (parsed.type === 'squad') {
+      if (squads.value.some((s) => s.inviteCode === parsed.code)) {
+        markClipboardHandled('squad', parsed.code)
+        return
+      }
+      const squad = await dataService.findSquadByCode(parsed.code)
+      if (!squad) {
+        markClipboardHandled('squad', parsed.code)
+        return
+      }
+      detectedInvite.value = { type: 'squad', code: parsed.code, squad }
+      return
+    }
+
+    const room = await dataService.findRoomByCode(parsed.code)
+    if (!room || room.status === 'finished' || room.status === 'cancelled') {
+      markClipboardHandled('room', parsed.code)
+      return
+    }
+    detectedInvite.value = { type: 'room', code: parsed.code, room }
+  } catch {
+    // 静默忽略剪贴板识别异常
+  } finally {
+    checkingClipboard = false
+  }
+}
+
+function dismissDetectedInvite() {
+  const item = detectedInvite.value
+  if (item) {
+    markClipboardHandled(item.type, item.code)
+  }
+  detectedInvite.value = null
+}
+
+async function performJoinDetectedSquad(squad: Squad) {
+  handlingInvite.value = true
+  try {
+    const res = await dataService.joinSquadByCode(squad.inviteCode)
+    markClipboardHandled('squad', squad.inviteCode)
+    detectedInvite.value = null
+    selectedSquadId.value = res.squad._id
+    uni.showToast({
+      title: res.alreadyMember ? `你已在「${res.squad.name}」中` : `已加入「${res.squad.name}」`,
+      icon: 'success',
+    })
+    await loadData(false)
+  } catch (err) {
+    uni.showToast({
+      title: err instanceof Error ? err.message : '加入小队失败',
+      icon: 'none',
+    })
+  } finally {
+    handlingInvite.value = false
+  }
+}
+
+async function confirmDetectedInvite() {
+  const item = detectedInvite.value
+  if (!item || handlingInvite.value) return
+  if (item.type === 'room') {
+    markClipboardHandled('room', item.code)
+    detectedInvite.value = null
+    goRoom(item.room._id)
+    return
+  }
+  if (!user.value?.nickName?.trim()) {
+    const targetSquad = item.squad
+    detectedInvite.value = null
+    pendingActionAfterProfile = () => {
+      performJoinDetectedSquad(targetSquad)
+    }
+    uni.showToast({ title: '请先设置开黑昵称', icon: 'none' })
+    profileModalVisible.value = true
+    return
+  }
+  await performJoinDetectedSquad(item.squad)
+}
+
+onShow(async () => {
+  await loadData(false)
+  checkClipboardInvite()
 })
 
 onPullDownRefresh(async () => {
-  await loadData()
+  await loadData(true)
   uni.stopPullDownRefresh()
 })
 
@@ -358,6 +573,12 @@ async function onJoinByCode() {
 
 function onProfileSaved(profile: UserProfile) {
   user.value = profile
+  if (pendingActionAfterProfile) {
+    const fn = pendingActionAfterProfile
+    pendingActionAfterProfile = null
+    fn()
+    return
+  }
   loadData()
 }
 
@@ -472,6 +693,7 @@ function onTapDemoBadge() {
   font-size: 26rpx;
   color: rgba(224, 231, 255, 0.85);
   font-weight: 500;
+  transition: background-color 0.22s ease, color 0.22s ease;
 }
 
 .tab-item-active {
@@ -560,6 +782,12 @@ function onTapDemoBadge() {
   font-weight: 600;
   border: 2rpx solid #e5e7eb;
   flex-shrink: 0;
+  transition: background-color 0.22s ease, color 0.22s ease, border-color 0.22s ease,
+    transform 0.16s ease;
+}
+
+.squad-pill:active {
+  transform: scale(0.95);
 }
 
 .squad-pill-active {
@@ -616,6 +844,21 @@ function onTapDemoBadge() {
   display: flex;
   flex-direction: column;
   gap: 22rpx;
+}
+
+.list-fade-in {
+  animation: fadeSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(10rpx);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .empty-card {
@@ -849,5 +1092,112 @@ function onTapDemoBadge() {
   bottom: 0;
   padding: 20rpx 32rpx 28rpx;
   background: linear-gradient(180deg, rgba(244, 246, 251, 0) 0%, #f4f6fb 28%);
+}
+
+.invite-banner-wrap {
+  padding: 20rpx 28rpx 0;
+}
+
+.invite-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 18rpx 16rpx 18rpx 22rpx;
+  border: 2rpx solid transparent;
+}
+
+.invite-banner-squad {
+  background: linear-gradient(135deg, #eef2ff 0%, #ffffff 65%);
+  border-color: #c7d2fe;
+}
+
+.invite-banner-room {
+  background: linear-gradient(135deg, #f0fdf4 0%, #ffffff 65%);
+  border-color: #86efac;
+}
+
+.invite-banner-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.invite-banner-top {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+}
+
+.invite-badge {
+  padding: 2rpx 12rpx;
+  border-radius: 10rpx;
+  font-size: 20rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.badge-squad {
+  background-color: #e0e7ff;
+  color: #3730a3;
+}
+
+.badge-room {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.invite-banner-title {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1e1b4b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invite-banner-sub {
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: #4b5563;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.invite-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.invite-cta {
+  height: 58rpx;
+  padding: 0 24rpx;
+  border-radius: 29rpx;
+  font-size: 24rpx;
+  font-weight: 700;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.invite-cta-squad {
+  background-color: #1e1b4b;
+}
+
+.invite-cta-room {
+  background-color: #16a34a;
+}
+
+.invite-close {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 44rpx;
+  text-align: center;
+  font-size: 34rpx;
+  color: #9ca3af;
 }
 </style>

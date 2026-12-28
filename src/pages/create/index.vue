@@ -16,6 +16,7 @@
         >
           <text class="chip-name">{{ game.name }}</text>
           <text class="chip-size">{{ game.defaultSize }}人</text>
+          <text v-if="user?.defaultGameName === game.name" class="chip-default-tag">默认</text>
           <text
             v-if="!game.isPreset"
             class="chip-delete"
@@ -63,22 +64,74 @@
           </view>
         </picker>
       </view>
+
+      <!-- 开黑前微信提醒 -->
+      <view v-if="selectedTimeKey !== 'now'" class="remind-row">
+        <view class="remind-label">开黑前微信提醒</view>
+        <view class="remind-chips">
+          <view
+            v-for="m in remindBeforeOptions"
+            :key="m"
+            class="remind-chip"
+            :class="{ 'remind-chip-active': remindMinutes === m }"
+            @tap="pickRemindMinutes(m)"
+          >
+            {{ m }}分
+          </view>
+          <view
+            class="remind-chip"
+            :class="{ 'remind-chip-active': remindMinutes === 0 }"
+            @tap="pickRemindMinutes(0)"
+          >
+            关
+          </view>
+        </view>
+      </view>
     </view>
 
     <!-- 人数上限 -->
     <view class="section card">
-      <view class="section-title">几人车</view>
+      <view class="section-head">
+        <view class="section-title">几人车</view>
+        <view v-if="isCurrentDefault" class="default-saved-label">当前默认</view>
+        <view v-else class="save-default-pill" @tap="onSaveAsDefault">
+          {{ savingDefault ? '保存中...' : '设为我的默认' }}
+        </view>
+      </view>
       <view class="count-row">
         <view
           v-for="cnt in quickPlayerCounts"
           :key="cnt"
           class="count-chip"
-          :class="{ 'count-chip-active': maxPlayers === cnt }"
-          @tap="maxPlayers = cnt"
+          :class="{ 'count-chip-active': !customCountMode && maxPlayers === cnt }"
+          @tap="selectQuickCount(cnt)"
         >
           <text class="count-chip-num">{{ cnt }}</text>
           <text class="count-chip-unit">人</text>
         </view>
+        <view
+          class="count-chip count-chip-custom"
+          :class="{ 'count-chip-active': customCountMode }"
+          @tap="enableCustomCount"
+        >
+          <text class="count-chip-custom-text">自定义</text>
+        </view>
+      </view>
+
+      <view v-if="customCountMode" class="stepper-wrap">
+        <view class="stepper">
+          <view class="stepper-btn" @tap="stepMaxPlayers(-1)">−</view>
+          <input
+            v-model="customCountDraft"
+            class="stepper-input"
+            type="number"
+            :maxlength="2"
+            @input="onCustomCountInput"
+            @blur="commitCustomCount"
+          />
+          <view class="stepper-btn" @tap="stepMaxPlayers(1)">+</view>
+        </view>
+        <text class="stepper-hint">支持 {{ minPlayersLimit }}~{{ maxPlayersLimit }} 人（适合内战 / 多人联机）</text>
       </view>
     </view>
 
@@ -145,18 +198,40 @@
         </view>
 
         <view class="field">
-          <view class="field-label">默认人数（2~5 人）</view>
+          <view class="field-label">默认人数（{{ minPlayersLimit }}~{{ maxPlayersLimit }} 人）</view>
           <view class="count-row modal-count-row">
             <view
               v-for="cnt in quickPlayerCounts"
               :key="cnt"
               class="count-chip"
-              :class="{ 'count-chip-active': newGameSize === cnt }"
-              @tap="newGameSize = cnt"
+              :class="{ 'count-chip-active': !newGameCustomMode && newGameSize === cnt }"
+              @tap="selectNewGameQuickCount(cnt)"
             >
               <text class="count-chip-num">{{ cnt }}</text>
               <text class="count-chip-unit">人</text>
             </view>
+            <view
+              class="count-chip count-chip-custom"
+              :class="{ 'count-chip-active': newGameCustomMode }"
+              @tap="enableNewGameCustomCount"
+            >
+              <text class="count-chip-custom-text">自定义</text>
+            </view>
+          </view>
+          <view v-if="newGameCustomMode" class="stepper-wrap">
+            <view class="stepper">
+              <view class="stepper-btn" @tap="stepNewGameSize(-1)">−</view>
+              <input
+                v-model="newGameSizeDraft"
+                class="stepper-input"
+                type="number"
+                :maxlength="2"
+                @input="onNewGameCountInput"
+                @blur="commitNewGameCount"
+              />
+              <view class="stepper-btn" @tap="stepNewGameSize(1)">+</view>
+            </view>
+            <text class="stepper-hint">输入 {{ minPlayersLimit }}~{{ maxPlayersLimit }} 之间</text>
           </view>
         </view>
 
@@ -185,8 +260,11 @@ import ProfileModal from '@/components/ProfileModal.vue'
 import {
   MAX_GAME_NAME_LENGTH,
   MAX_NOTE_LENGTH,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
   PRESET_GAMES,
   QUICK_PLAYER_COUNTS,
+  REMIND_BEFORE_OPTIONS,
 } from '@/config/app'
 import { dataService } from '@/services/dataService'
 import type { GameOption, Squad, UserProfile } from '@/types/squad'
@@ -196,16 +274,37 @@ import {
   formatTimeInputValue,
   parseDateTime,
 } from '@/utils/time'
+import {
+  getPreferredRemindMinutes,
+  requestReminderSubscribe,
+  savePreferredRemindMinutes,
+} from '@/utils/reminder'
 
 const quickPlayerCounts = QUICK_PLAYER_COUNTS
+const remindBeforeOptions = REMIND_BEFORE_OPTIONS
+const minPlayersLimit = MIN_PLAYERS
+const maxPlayersLimit = MAX_PLAYERS
 const maxNoteLength = MAX_NOTE_LENGTH
 const maxGameNameLength = MAX_GAME_NAME_LENGTH
+const remindMinutes = ref(getPreferredRemindMinutes())
+
+const DEFAULTS_CACHE_KEY = 'ready_lema_create_defaults_v1'
+
+interface CachedDefaults {
+  defaultGameName: string
+  defaultPlayers: number
+  gameSizeOverrides?: Record<string, number>
+}
 
 const user = ref<UserProfile | null>(null)
 const squads = ref<Squad[]>([])
 const selectedSquadId = ref('')
 const selectedGameName = ref(PRESET_GAMES[0].name)
 const maxPlayers = ref(PRESET_GAMES[0].defaultSize)
+const customCountMode = ref(false)
+const customCountDraft = ref(String(PRESET_GAMES[0].defaultSize))
+const savingDefault = ref(false)
+const cachedDefaults = ref<CachedDefaults | null>(null)
 const quickTimeOptions = ref(buildQuickTimeOptions())
 const selectedTimeKey = ref(quickTimeOptions.value[2]?.key || 'now')
 
@@ -219,21 +318,86 @@ const submitting = ref(false)
 const addGameVisible = ref(false)
 const newGameName = ref('')
 const newGameSize = ref(5)
+const newGameCustomMode = ref(false)
+const newGameSizeDraft = ref('5')
 const addingGame = ref(false)
 const profileModalVisible = ref(false)
 let pendingSubmitAfterProfile = false
 
 const allGames = computed<GameOption[]>(() => {
+  const overrides = user.value?.gameSizeOverrides || cachedDefaults.value?.gameSizeOverrides || {}
+  const preset: GameOption[] = PRESET_GAMES.map((g) => ({
+    ...g,
+    defaultSize: overrides[g.name] ? clampPlayers(overrides[g.name]) : g.defaultSize,
+  }))
   const custom: GameOption[] = (user.value?.customGames || []).map((g) => ({
     id: g.id,
     name: g.name,
-    defaultSize: g.defaultSize,
+    defaultSize: overrides[g.name] ? clampPlayers(overrides[g.name]) : clampPlayers(g.defaultSize),
     isPreset: false,
   }))
-  return [...PRESET_GAMES, ...custom]
+  return [...preset, ...custom]
 })
 
+const isCurrentDefault = computed(() => {
+  const defGame = user.value?.defaultGameName || cachedDefaults.value?.defaultGameName || ''
+  const defCount = user.value?.defaultPlayers || cachedDefaults.value?.defaultPlayers || 0
+  return defGame === selectedGameName.value && defCount === maxPlayers.value
+})
+
+function loadCachedDefaults(): CachedDefaults | null {
+  try {
+    const raw = uni.getStorageSync(DEFAULTS_CACHE_KEY)
+    if (raw && typeof raw === 'object' && raw.defaultGameName) {
+      return raw as CachedDefaults
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null
+}
+
+function persistCachedDefaults(profile: UserProfile) {
+  if (!profile.defaultGameName || !profile.defaultPlayers) {
+    try {
+      uni.removeStorageSync(DEFAULTS_CACHE_KEY)
+    } catch {
+      // ignore
+    }
+    cachedDefaults.value = null
+    return
+  }
+  const next: CachedDefaults = {
+    defaultGameName: profile.defaultGameName,
+    defaultPlayers: clampPlayers(profile.defaultPlayers),
+    gameSizeOverrides: profile.gameSizeOverrides || {},
+  }
+  cachedDefaults.value = next
+  try {
+    uni.setStorageSync(DEFAULTS_CACHE_KEY, next)
+  } catch {
+    // ignore
+  }
+}
+
+function applyDefaultsSelection(gameName: string, players: number) {
+  const matched = allGames.value.find((g) => g.name === gameName)
+  if (!matched) return
+  selectedGameName.value = matched.name
+  const nextCount = players > 0 ? clampPlayers(players) : matched.defaultSize
+  maxPlayers.value = nextCount
+  customCountMode.value = nextCount > 5
+  customCountDraft.value = String(nextCount)
+}
+
 onLoad(async (options) => {
+  // 0ms 本地缓存预填
+  const localDef = loadCachedDefaults()
+  if (localDef) {
+    cachedDefaults.value = localDef
+    applyDefaultsSelection(localDef.defaultGameName, localDef.defaultPlayers)
+  }
+
   const preSquadId = (options as Record<string, string | undefined>)?.squadId || ''
   try {
     const [me, mySquads] = await Promise.all([
@@ -241,6 +405,10 @@ onLoad(async (options) => {
       dataService.listMySquads(),
     ])
     user.value = me
+    if (me.defaultGameName && me.defaultPlayers) {
+      persistCachedDefaults(me)
+      applyDefaultsSelection(me.defaultGameName, me.defaultPlayers)
+    }
     squads.value = mySquads
     if (preSquadId && mySquads.some((s) => s._id === preSquadId)) {
       selectedSquadId.value = preSquadId
@@ -255,14 +423,145 @@ onLoad(async (options) => {
   }
 })
 
+async function onSaveAsDefault() {
+  if (savingDefault.value) return
+  if (customCountMode.value) {
+    const parsed = Number(customCountDraft.value)
+    if (
+      customCountDraft.value.trim() === '' ||
+      !Number.isFinite(parsed) ||
+      parsed < minPlayersLimit ||
+      parsed > maxPlayersLimit
+    ) {
+      uni.showToast({
+        title: `人数上限需在 ${minPlayersLimit}~${maxPlayersLimit} 人之间`,
+        icon: 'none',
+      })
+      return
+    }
+    maxPlayers.value = Math.round(parsed)
+  }
+  savingDefault.value = true
+  try {
+    const updated = await dataService.setUserDefaults({
+      defaultGameName: selectedGameName.value,
+      defaultPlayers: maxPlayers.value,
+    })
+    user.value = updated
+    persistCachedDefaults(updated)
+    uni.showToast({
+      title: `已设为默认：${selectedGameName.value} · ${maxPlayers.value}人`,
+      icon: 'none',
+    })
+  } catch (err) {
+    uni.showToast({
+      title: err instanceof Error ? err.message : '保存默认失败',
+      icon: 'none',
+    })
+  } finally {
+    savingDefault.value = false
+  }
+}
+
+function clampPlayers(val: number): number {
+  return Math.min(maxPlayersLimit, Math.max(minPlayersLimit, Math.round(val)))
+}
+
+function selectQuickCount(cnt: number) {
+  customCountMode.value = false
+  maxPlayers.value = cnt
+  customCountDraft.value = String(cnt)
+}
+
+function enableCustomCount() {
+  customCountMode.value = true
+  if (maxPlayers.value <= 5) {
+    maxPlayers.value = 6
+  }
+  customCountDraft.value = String(maxPlayers.value)
+}
+
+function stepMaxPlayers(delta: number) {
+  const next = clampPlayers(maxPlayers.value + delta)
+  maxPlayers.value = next
+  customCountDraft.value = String(next)
+}
+
+function onCustomCountInput(event: unknown) {
+  const detail = (event as { detail?: { value?: string } })?.detail
+  const val = detail && detail.value !== undefined ? detail.value : customCountDraft.value
+  customCountDraft.value = String(val)
+  const parsed = Number(val)
+  if (Number.isFinite(parsed) && parsed >= minPlayersLimit && parsed <= maxPlayersLimit) {
+    maxPlayers.value = Math.round(parsed)
+  }
+}
+
+function commitCustomCount(): boolean {
+  const parsed = Number(customCountDraft.value)
+  if (!Number.isFinite(parsed) || customCountDraft.value.trim() === '') {
+    customCountDraft.value = String(maxPlayers.value)
+    return false
+  }
+  const clamped = clampPlayers(parsed)
+  maxPlayers.value = clamped
+  customCountDraft.value = String(clamped)
+  return true
+}
+
+function selectNewGameQuickCount(cnt: number) {
+  newGameCustomMode.value = false
+  newGameSize.value = cnt
+  newGameSizeDraft.value = String(cnt)
+}
+
+function enableNewGameCustomCount() {
+  newGameCustomMode.value = true
+  if (newGameSize.value <= 5) {
+    newGameSize.value = 6
+  }
+  newGameSizeDraft.value = String(newGameSize.value)
+}
+
+function stepNewGameSize(delta: number) {
+  const next = clampPlayers(newGameSize.value + delta)
+  newGameSize.value = next
+  newGameSizeDraft.value = String(next)
+}
+
+function onNewGameCountInput(event: unknown) {
+  const detail = (event as { detail?: { value?: string } })?.detail
+  const val = detail && detail.value !== undefined ? detail.value : newGameSizeDraft.value
+  newGameSizeDraft.value = String(val)
+  const parsed = Number(val)
+  if (Number.isFinite(parsed) && parsed >= minPlayersLimit && parsed <= maxPlayersLimit) {
+    newGameSize.value = Math.round(parsed)
+  }
+}
+
+function commitNewGameCount() {
+  const parsed = Number(newGameSizeDraft.value)
+  if (!Number.isFinite(parsed) || newGameSizeDraft.value.trim() === '') {
+    newGameSizeDraft.value = String(newGameSize.value)
+    return
+  }
+  const clamped = clampPlayers(parsed)
+  newGameSize.value = clamped
+  newGameSizeDraft.value = String(clamped)
+}
+
 function selectGame(game: GameOption) {
   selectedGameName.value = game.name
-  maxPlayers.value = game.defaultSize
+  maxPlayers.value = clampPlayers(game.defaultSize)
+  customCountMode.value = maxPlayers.value > 5
+  customCountDraft.value = String(maxPlayers.value)
 }
 
 function openAddGameModal() {
   newGameName.value = ''
   newGameSize.value = 5
+  newGameCustomMode.value = false
+  newGameSizeDraft.value = '5'
   addGameVisible.value = true
 }
 
@@ -273,6 +572,9 @@ async function onConfirmAddGame() {
     uni.showToast({ title: '请输入游戏名称', icon: 'none' })
     return
   }
+  if (newGameCustomMode.value) {
+    commitNewGameCount()
+  }
   addingGame.value = true
   try {
     const updated = await dataService.addCustomGame({
@@ -282,6 +584,8 @@ async function onConfirmAddGame() {
     user.value = updated
     selectedGameName.value = name
     maxPlayers.value = newGameSize.value
+    customCountMode.value = newGameSize.value > 5
+    customCountDraft.value = String(newGameSize.value)
     addGameVisible.value = false
     uni.showToast({ title: `已添加 ${name}`, icon: 'success' })
   } catch (err) {
@@ -304,8 +608,9 @@ function confirmDeleteGame(game: GameOption) {
       if (!res.confirm) return
       try {
         user.value = await dataService.removeCustomGame(game.id)
+        persistCachedDefaults(user.value)
         if (selectedGameName.value === game.name) {
-          selectGame(PRESET_GAMES[0])
+          selectGame(allGames.value[0] || PRESET_GAMES[0])
         }
         uni.showToast({ title: '已删除', icon: 'success' })
       } catch (err) {
@@ -328,6 +633,11 @@ function onTimeChange(event: unknown) {
   if (detail?.value) customTime.value = detail.value
 }
 
+function pickRemindMinutes(minutes: number) {
+  remindMinutes.value = minutes
+  savePreferredRemindMinutes(minutes)
+}
+
 function resolveStartTime(): { isImmediate: boolean; startTime: string } {
   if (selectedTimeKey.value === 'custom') {
     const dt = parseDateTime(customDate.value, customTime.value)
@@ -345,14 +655,38 @@ function resolveStartTime(): { isImmediate: boolean; startTime: string } {
 
 async function onSubmit() {
   if (submitting.value) return
+  if (customCountMode.value) {
+    const parsed = Number(customCountDraft.value)
+    if (
+      customCountDraft.value.trim() === '' ||
+      !Number.isFinite(parsed) ||
+      parsed < minPlayersLimit ||
+      parsed > maxPlayersLimit
+    ) {
+      uni.showToast({
+        title: `人数上限需在 ${minPlayersLimit}~${maxPlayersLimit} 人之间`,
+        icon: 'none',
+      })
+      return
+    }
+    maxPlayers.value = Math.round(parsed)
+  }
   if (!user.value?.nickName?.trim()) {
     pendingSubmitAfterProfile = true
     profileModalVisible.value = true
     return
   }
+
+  const { isImmediate, startTime } = resolveStartTime()
+  let reminderEnabled = false
+  // 必须在用户点击手势内同步触发订阅授权（前置不能有 await）
+  if (!isImmediate && remindMinutes.value > 0) {
+    const subRes = await requestReminderSubscribe()
+    reminderEnabled = subRes === 'accept'
+  }
+
   submitting.value = true
   try {
-    const { isImmediate, startTime } = resolveStartTime()
     const room = await dataService.createRoom({
       gameName: selectedGameName.value,
       startTime,
@@ -360,6 +694,8 @@ async function onSubmit() {
       maxPlayers: maxPlayers.value,
       note: note.value,
       squadId: selectedSquadId.value || undefined,
+      reminderEnabled,
+      remindBeforeMinutes: remindMinutes.value > 0 ? remindMinutes.value : 10,
     })
     uni.redirectTo({ url: `/pages/room/index?id=${room._id}&justCreated=1` })
   } catch (err) {
@@ -450,6 +786,38 @@ function onProfileSaved(profile: UserProfile) {
   opacity: 0.72;
 }
 
+.chip-default-tag {
+  padding: 2rpx 8rpx;
+  border-radius: 8rpx;
+  background-color: rgba(34, 197, 94, 0.18);
+  color: #15803d;
+  font-size: 18rpx;
+  font-weight: 700;
+}
+
+.game-chip-active .chip-default-tag {
+  background-color: rgba(74, 222, 128, 0.28);
+  color: #bbf7d0;
+}
+
+.save-default-pill {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #4338ca;
+  padding: 6rpx 16rpx;
+  border-radius: 16rpx;
+  background-color: #eef2ff;
+}
+
+.default-saved-label {
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #15803d;
+  padding: 6rpx 16rpx;
+  border-radius: 16rpx;
+  background-color: #dcfce7;
+}
+
 .chip-delete {
   margin-left: 4rpx;
   padding: 0 6rpx;
@@ -504,6 +872,45 @@ function onProfileSaved(profile: UserProfile) {
   color: #1e1b4b;
 }
 
+.remind-row {
+  margin-top: 22rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  flex-wrap: wrap;
+}
+
+.remind-label {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.remind-chips {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.remind-chip {
+  padding: 6rpx 14rpx;
+  border-radius: 14rpx;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.remind-chip-active {
+  background-color: #dcfce7;
+  border-color: #22c55e;
+  color: #15803d;
+}
+
 .count-row {
   display: flex;
   gap: 16rpx;
@@ -538,6 +945,64 @@ function onProfileSaved(profile: UserProfile) {
   margin-left: 4rpx;
   font-size: 22rpx;
   opacity: 0.8;
+}
+
+.count-chip-custom {
+  align-items: center;
+  padding-top: 0;
+  padding-left: 12rpx;
+  padding-right: 12rpx;
+}
+
+.count-chip-custom-text {
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.stepper-wrap {
+  margin-top: 18rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  flex-wrap: wrap;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  border-radius: 16rpx;
+  overflow: hidden;
+}
+
+.stepper-btn {
+  width: 72rpx;
+  height: 70rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #1e1b4b;
+}
+
+.stepper-input {
+  width: 96rpx;
+  height: 70rpx;
+  text-align: center;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1e1b4b;
+  background-color: #ffffff;
+  border-left: 2rpx solid #e5e7eb;
+  border-right: 2rpx solid #e5e7eb;
+}
+
+.stepper-hint {
+  font-size: 22rpx;
+  color: #6b7280;
 }
 
 .squad-select-chip {

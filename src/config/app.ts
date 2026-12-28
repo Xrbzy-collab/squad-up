@@ -14,12 +14,17 @@ export const USE_MOCK = false
 export const CLOUD_ENV_ID = 'squad-up-d7gogfu09d1d7c5b6'
 
 export const MIN_PLAYERS = 2
-export const MAX_PLAYERS = 5
+export const MAX_PLAYERS = 20
 export const MAX_NOTE_LENGTH = 40
 export const MAX_MAYBE_NOTE_LENGTH = 20
 export const MAX_GAME_NAME_LENGTH = 12
 export const MAX_NICKNAME_LENGTH = 16
 export const MAX_SQUAD_NAME_LENGTH = 16
+
+/** 微信一次性订阅消息模板（日程提醒 9296：thing1 / time2 / thing4） */
+export const REMINDER_TEMPLATE_ID = '52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o'
+export const DEFAULT_REMIND_BEFORE_MINUTES = 10
+export const REMIND_BEFORE_OPTIONS = [5, 10, 15, 30] as const
 
 export const PRESET_GAMES: GameOption[] = [
   { id: 'preset-delta', name: '三角洲', defaultSize: 3, isPreset: true },

@@ -8,9 +8,11 @@ import type {
   RoomMember,
   RoomStatus,
   RoomWithMyState,
+  SetUserDefaultsInput,
   Squad,
   SquadMember,
   UpdateProfileInput,
+  UpdateReminderInput,
   UpdateRoomInput,
   UpdateStateInput,
   UpdateStateResult,
@@ -18,6 +20,7 @@ import type {
 } from '@/types/squad'
 
 let inited = false
+let cachedUser: UserProfile | null = null
 
 function getCloud() {
   if (typeof wx === 'undefined' || !wx?.cloud) {
@@ -78,6 +81,9 @@ function normalizeMember(raw: Record<string, any>): RoomMember {
     joinedAt: normalizeDate(raw.joinedAt),
     readyRound: Number(raw.readyRound || 0),
     readyAt: raw.readyAt ? normalizeDate(raw.readyAt) : null,
+    reminderEnabled: Boolean(raw.reminderEnabled),
+    remindBeforeMinutes: Number(raw.remindBeforeMinutes || 10),
+    remindedAt: raw.remindedAt ? normalizeDate(raw.remindedAt) : null,
     updatedAt: normalizeDate(raw.updatedAt),
   }
 }
@@ -122,8 +128,59 @@ async function callFn<T>(
   return payload.data as T
 }
 
+function compressImage(src: string, quality: number, compressedWidth: number): Promise<string> {
+  return new Promise((resolve) => {
+    if (typeof uni === 'undefined' || typeof uni.compressImage !== 'function') {
+      resolve(src)
+      return
+    }
+    try {
+      uni.compressImage({
+        src,
+        quality,
+        compressedWidth,
+        success(res) {
+          resolve(res?.tempFilePath || src)
+        },
+        fail() {
+          resolve(src)
+        },
+      } as Parameters<typeof uni.compressImage>[0])
+    } catch {
+      resolve(src)
+    }
+  })
+}
+
+function readFileAsBase64(filePath: string): string {
+  const fs = uni.getFileSystemManager()
+  const raw = fs.readFileSync(filePath, 'base64') as string | ArrayBuffer
+  if (typeof raw === 'string') return raw
+  throw new Error('头像读取失败，请重试')
+}
+
+async function avatarToCompressedDataUri(avatarUrl: string): Promise<string> {
+  let filePath = await compressImage(avatarUrl, 45, 160)
+  let base64 = readFileAsBase64(filePath)
+  let isPng = filePath === avatarUrl && /\.png$/i.test(avatarUrl)
+
+  if (base64.length > 140000) {
+    filePath = await compressImage(avatarUrl, 25, 120)
+    base64 = readFileAsBase64(filePath)
+    isPng = filePath === avatarUrl && /\.png$/i.test(avatarUrl)
+  }
+
+  if (base64.length > 200000) {
+    throw new Error('头像图片过大，请换一张小一点的图片')
+  }
+
+  const mime = isPng ? 'image/png' : 'image/jpeg'
+  return `data:${mime};base64,${base64}`
+}
+
 async function uploadAvatarIfNeeded(avatarUrl: string, openid: string): Promise<string> {
   if (!avatarUrl) return ''
+  if (avatarUrl.startsWith('data:image/')) return avatarUrl
   const isTemp =
     avatarUrl.startsWith('wxfile://') ||
     avatarUrl.startsWith('http://tmp/') ||
@@ -133,11 +190,16 @@ async function uploadAvatarIfNeeded(avatarUrl: string, openid: string): Promise<
   const extMatch = avatarUrl.match(/\.(png|jpg|jpeg|webp)$/i)
   const ext = extMatch ? extMatch[1].toLowerCase() : 'png'
   const cloudPath = `avatars/${openid}-${Date.now()}.${ext}`
-  const uploaded = await getCloud().uploadFile({
-    cloudPath,
-    filePath: avatarUrl,
-  })
-  return uploaded.fileID
+  try {
+    const uploaded = await getCloud().uploadFile({
+      cloudPath,
+      filePath: avatarUrl,
+    })
+    return uploaded.fileID
+  } catch (err) {
+    console.warn('[cloudService] uploadFile failed, fallback to compressed data URI:', err)
+    return avatarToCompressedDataUri(avatarUrl)
+  }
 }
 
 export const cloudService = {
@@ -153,33 +215,54 @@ export const cloudService = {
     throw new Error('云端模式不支持重置演示数据')
   },
 
-  async getCurrentUser(): Promise<UserProfile> {
-    return callFn<UserProfile>('userProfile', { action: 'get' })
+  async getCurrentUser(force = false): Promise<UserProfile> {
+    if (cachedUser && !force) {
+      return cachedUser
+    }
+    const profile = await callFn<UserProfile>('userProfile', { action: 'get' })
+    cachedUser = profile
+    return profile
   },
 
   async updateProfile(input: UpdateProfileInput): Promise<UserProfile> {
     const current = await this.getCurrentUser()
     const avatarUrl = await uploadAvatarIfNeeded(input.avatarUrl, current._id)
-    return callFn<UserProfile>('userProfile', {
+    const updated = await callFn<UserProfile>('userProfile', {
       action: 'update',
       nickName: input.nickName,
       avatarUrl,
     })
+    cachedUser = updated
+    return updated
   },
 
   async addCustomGame(input: AddCustomGameInput): Promise<UserProfile> {
-    return callFn<UserProfile>('userProfile', {
+    const updated = await callFn<UserProfile>('userProfile', {
       action: 'addCustomGame',
       name: input.name,
       defaultSize: input.defaultSize,
     })
+    cachedUser = updated
+    return updated
   },
 
   async removeCustomGame(gameId: string): Promise<UserProfile> {
-    return callFn<UserProfile>('userProfile', {
+    const updated = await callFn<UserProfile>('userProfile', {
       action: 'removeCustomGame',
       gameId,
     })
+    cachedUser = updated
+    return updated
+  },
+
+  async setUserDefaults(input: SetUserDefaultsInput): Promise<UserProfile> {
+    const updated = await callFn<UserProfile>('userProfile', {
+      action: 'setDefaults',
+      defaultGameName: input.defaultGameName,
+      defaultPlayers: input.defaultPlayers,
+    })
+    cachedUser = updated
+    return updated
   },
 
   async listMySquads(): Promise<Squad[]> {
@@ -188,6 +271,24 @@ export const cloudService = {
       return Array.isArray(list) ? list.map(normalizeSquad) : []
     } catch {
       return []
+    }
+  },
+
+  async findSquadByCode(inviteCode: string): Promise<Squad | null> {
+    const cleanCode = inviteCode.trim()
+    if (!/^\d{6}$/.test(cleanCode)) return null
+    ensureInit()
+    const db = getCloud().database()
+    try {
+      const res = await db
+        .collection('squads')
+        .where({ inviteCode: cleanCode })
+        .limit(1)
+        .get()
+      if (!res.data || res.data.length === 0) return null
+      return normalizeSquad(res.data[0])
+    } catch {
+      return null
     }
   },
 
@@ -252,7 +353,7 @@ export const cloudService = {
       roomIdSet.add(r._id)
     }
 
-    // 「全部」视图下额外拉取我所在固定小队的进行中车队（集合未建时静默跳过）
+    // 「全部」视图下额外拉取我所在固定小队的全部近期车队（含历史，集合未建时静默跳过）
     if (!squadId) {
       try {
         const mySquadMembersRes = await db
@@ -268,8 +369,8 @@ export const cloudService = {
             .collection('rooms')
             .where({
               squadId: _.in(mySquadIds.slice(0, 50)),
-              status: _.in(['open', 'checking']),
             })
+            .orderBy('updatedAt', 'desc')
             .limit(50)
             .get()
           for (const doc of squadRoomsRes.data || []) {
@@ -476,6 +577,14 @@ export const cloudService = {
       room: normalizeRoom(raw.room),
       members: (raw.members || []).map(normalizeMember),
     }
+  },
+
+  async updateReminder(input: UpdateReminderInput): Promise<RoomMember> {
+    const raw = await callFn<Record<string, any>>('roomAction', {
+      action: 'updateReminder',
+      ...input,
+    })
+    return normalizeMember(raw)
   },
 
   async closeRoom(
