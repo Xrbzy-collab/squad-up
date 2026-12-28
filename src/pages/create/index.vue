@@ -186,21 +186,23 @@
       </view>
     </view>
 
-    <!-- 备注 -->
+    <!-- 车队标签 -->
     <view class="section card">
       <view class="section-head">
-        <view class="section-title">一句话备注</view>
-        <text class="text-subtle note-counter">{{ note.length }}/{{ maxNoteLength }}</text>
+        <view class="section-title">车队标签</view>
+        <text class="text-subtle note-counter">{{ selectedNoteTags.length }}/{{ maxNoteTags }}（可选）</text>
       </view>
-      <textarea
-        v-model="note"
-        class="note-input"
-        :maxlength="maxNoteLength"
-        :cursor-spacing="120"
-        :adjust-position="true"
-        placeholder="例如：机密摸金缺一个 / 大乱斗娱乐别压力"
-        placeholder-class="input-placeholder"
-      />
+      <view class="chip-grid">
+        <view
+          v-for="tag in roomNotePresets"
+          :key="tag"
+          class="note-tag-chip"
+          :class="{ 'note-tag-chip-active': selectedNoteTags.includes(tag) }"
+          @tap="toggleNoteTag(tag)"
+        >
+          {{ tag }}
+        </view>
+      </view>
     </view>
 
     <!-- 底部发车按钮 -->
@@ -210,22 +212,35 @@
       </button>
     </view>
 
-    <!-- 添加自定义游戏弹窗 -->
+    <!-- 添加游戏弹窗（预设目录勾选，避免自由输入） -->
     <view v-if="addGameVisible" class="modal-mask" @tap="closeAddGameModal">
       <view class="modal-panel" @tap.stop>
         <view class="modal-title">添加新游戏</view>
-        <view class="modal-subtitle">会保存到你的个人游戏列表，下次发车可直接选</view>
+        <view class="modal-subtitle">从常用列表中选择添加，下次发车可直接点选</view>
 
         <view class="field">
-          <view class="field-label">游戏名称</view>
-          <input
-            v-model="newGameName"
-            class="field-input"
-            :maxlength="maxGameNameLength"
-            :adjust-position="false"
-            placeholder="例如：CS2、王者、APEX、永劫"
-            placeholder-class="input-placeholder"
-          />
+          <view class="field-label">选择游戏 / 活动</view>
+          <scroll-view class="catalog-scroll" scroll-y>
+            <view class="catalog-grid">
+              <view
+                v-for="item in extraGameCatalog"
+                :key="item.name"
+                class="catalog-chip"
+                :class="{
+                  'catalog-chip-active': newGameName === item.name,
+                  'catalog-chip-added': isGameAlreadyAdded(item.name),
+                }"
+                @tap="pickCatalogGame(item)"
+              >
+                <text class="catalog-chip-name">{{ item.name }}</text>
+                <text v-if="isGameAlreadyAdded(item.name)" class="catalog-chip-sub">已添加</text>
+                <text v-else class="catalog-chip-sub">{{ item.defaultSize }}人</text>
+              </view>
+            </view>
+          </scroll-view>
+          <view v-if="availableCatalogCount === 0" class="catalog-empty">
+            所有预设游戏都已添加
+          </view>
         </view>
 
         <view class="field">
@@ -269,7 +284,11 @@
 
         <view class="modal-actions">
           <button class="btn-ghost action-half" @tap="closeAddGameModal">取消</button>
-          <button class="btn-primary action-half" :disabled="addingGame" @tap="onConfirmAddGame">
+          <button
+            class="btn-primary action-half"
+            :disabled="addingGame || !newGameName || availableCatalogCount === 0"
+            @tap="onConfirmAddGame"
+          >
             {{ addingGame ? '添加中...' : '添加' }}
           </button>
         </view>
@@ -290,15 +309,16 @@ import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import ProfileModal from '@/components/ProfileModal.vue'
 import {
-  MAX_GAME_NAME_LENGTH,
-  MAX_NOTE_LENGTH,
+  EXTRA_GAME_CATALOG,
   MAX_PLAYERS,
   MAX_REMIND_BEFORE_MINUTES,
+  MAX_ROOM_NOTE_TAGS,
   MIN_PLAYERS,
   MIN_REMIND_BEFORE_MINUTES,
   PRESET_GAMES,
   QUICK_PLAYER_COUNTS,
   REMIND_BEFORE_OPTIONS,
+  ROOM_NOTE_PRESETS,
 } from '@/config/app'
 import { dataService } from '@/services/dataService'
 import type { GameOption, Squad, UserProfile } from '@/types/squad'
@@ -320,8 +340,9 @@ const minPlayersLimit = MIN_PLAYERS
 const maxPlayersLimit = MAX_PLAYERS
 const minRemindLimit = MIN_REMIND_BEFORE_MINUTES
 const maxRemindLimit = MAX_REMIND_BEFORE_MINUTES
-const maxNoteLength = MAX_NOTE_LENGTH
-const maxGameNameLength = MAX_GAME_NAME_LENGTH
+const extraGameCatalog = EXTRA_GAME_CATALOG
+const roomNotePresets = ROOM_NOTE_PRESETS
+const maxNoteTags = MAX_ROOM_NOTE_TAGS
 const initialRemind = getPreferredRemindMinutes()
 const remindMinutes = ref(initialRemind)
 const remindCustomMode = ref(
@@ -353,7 +374,7 @@ const defaultCustomDate = new Date(Date.now() + 60 * 60 * 1000)
 const todayStr = formatDateInputValue(new Date())
 const customDate = ref(formatDateInputValue(defaultCustomDate))
 const customTime = ref(formatTimeInputValue(defaultCustomDate))
-const note = ref('')
+const selectedNoteTags = ref<string[]>([])
 
 const submitting = ref(false)
 const addGameVisible = ref(false)
@@ -385,6 +406,36 @@ const isCurrentDefault = computed(() => {
   const defCount = user.value?.defaultPlayers || cachedDefaults.value?.defaultPlayers || 0
   return defGame === selectedGameName.value && defCount === maxPlayers.value
 })
+
+const availableCatalogCount = computed(
+  () => extraGameCatalog.filter((item) => !isGameAlreadyAdded(item.name)).length,
+)
+
+function isGameAlreadyAdded(name: string): boolean {
+  return allGames.value.some((g) => g.name === name)
+}
+
+function toggleNoteTag(tag: string) {
+  const idx = selectedNoteTags.value.indexOf(tag)
+  if (idx >= 0) {
+    selectedNoteTags.value = selectedNoteTags.value.filter((t) => t !== tag)
+    return
+  }
+  if (selectedNoteTags.value.length >= maxNoteTags) {
+    uni.showToast({ title: `最多选 ${maxNoteTags} 个标签`, icon: 'none' })
+    return
+  }
+  selectedNoteTags.value = [...selectedNoteTags.value, tag]
+}
+
+function pickCatalogGame(item: { name: string; defaultSize: number }) {
+  if (isGameAlreadyAdded(item.name)) return
+  newGameName.value = item.name
+  const clamped = clampPlayers(item.defaultSize)
+  newGameSize.value = clamped
+  newGameCustomMode.value = clamped > 5
+  newGameSizeDraft.value = String(clamped)
+}
 
 function loadCachedDefaults(): CachedDefaults | null {
   try {
@@ -599,10 +650,19 @@ function selectGame(game: GameOption) {
 }
 
 function openAddGameModal() {
-  newGameName.value = ''
-  newGameSize.value = 5
-  newGameCustomMode.value = false
-  newGameSizeDraft.value = '5'
+  const firstAvailable = extraGameCatalog.find((item) => !isGameAlreadyAdded(item.name))
+  if (firstAvailable) {
+    const clamped = clampPlayers(firstAvailable.defaultSize)
+    newGameName.value = firstAvailable.name
+    newGameSize.value = clamped
+    newGameCustomMode.value = clamped > 5
+    newGameSizeDraft.value = String(clamped)
+  } else {
+    newGameName.value = ''
+    newGameSize.value = 5
+    newGameCustomMode.value = false
+    newGameSizeDraft.value = '5'
+  }
   addGameVisible.value = true
 }
 
@@ -614,7 +674,11 @@ async function onConfirmAddGame() {
   if (addingGame.value) return
   const name = newGameName.value.trim()
   if (!name) {
-    uni.showToast({ title: '请输入游戏名称', icon: 'none' })
+    uni.showToast({ title: '请先选择一个游戏', icon: 'none' })
+    return
+  }
+  if (isGameAlreadyAdded(name)) {
+    uni.showToast({ title: '该游戏已在你的列表中', icon: 'none' })
     return
   }
   if (newGameCustomMode.value) {
@@ -785,7 +849,7 @@ async function onSubmit() {
       startTime,
       isImmediate,
       maxPlayers: maxPlayers.value,
-      note: note.value,
+      note: selectedNoteTags.value.join(' · '),
       squadId: selectedSquadId.value || undefined,
       reminderEnabled,
       remindBeforeMinutes: remindMinutes.value > 0 ? remindMinutes.value : 10,
@@ -1133,18 +1197,70 @@ function onProfileSaved(profile: UserProfile) {
   font-size: 22rpx;
 }
 
-.note-input {
-  width: 100%;
-  height: 148rpx;
+.note-tag-chip {
+  padding: 14rpx 22rpx;
+  border-radius: 18rpx;
   background-color: #f4f6fb;
-  border-radius: 16rpx;
-  padding: 20rpx 22rpx;
-  font-size: 28rpx;
-  color: #111827;
+  border: 2rpx solid #e5e7eb;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #374151;
 }
 
-.input-placeholder {
-  color: #9ca3af;
+.note-tag-chip-active {
+  background-color: #eef2ff;
+  border-color: #4338ca;
+  color: #312e81;
+}
+
+.catalog-scroll {
+  max-height: 320rpx;
+}
+
+.catalog-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+  padding: 4rpx 0;
+}
+
+.catalog-chip {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  padding: 12rpx 20rpx;
+  border-radius: 16rpx;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  color: #1f2937;
+}
+
+.catalog-chip-active {
+  background-color: #1e1b4b;
+  border-color: #1e1b4b;
+  color: #ffffff;
+}
+
+.catalog-chip-added {
+  opacity: 0.45;
+  background-color: #f3f4f6;
+}
+
+.catalog-chip-name {
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.catalog-chip-sub {
+  font-size: 20rpx;
+  opacity: 0.72;
+}
+
+.catalog-empty {
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #6b7280;
+  text-align: center;
 }
 
 .bottom-bar {

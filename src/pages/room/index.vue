@@ -319,19 +319,22 @@
       </view>
     </template>
 
-    <!-- 待定说明弹窗 -->
+    <!-- 待定说明弹窗（预设标签） -->
     <view v-if="maybeModalVisible" class="modal-mask" @tap="closeMaybeModal">
       <view class="modal-panel" @tap.stop>
         <view class="modal-title">待定 / 晚点说明</view>
-        <view class="modal-subtitle">可选填一句，方便大家安排时间</view>
-        <input
-          v-model="draftMaybeNote"
-          class="field-input modal-input"
-          :maxlength="maxMaybeNoteLength"
-          :adjust-position="false"
-          placeholder="例如：21:30 到 / 看加班情况"
-          placeholder-class="input-placeholder"
-        />
+        <view class="modal-subtitle">可选一个预设说明，方便大家安排时间</view>
+        <view class="preset-chip-grid modal-chips">
+          <view
+            v-for="item in maybeNotePresets"
+            :key="item"
+            class="preset-chip"
+            :class="{ 'preset-chip-active': draftMaybeNote === item }"
+            @tap="pickMaybeNote(item)"
+          >
+            {{ item }}
+          </view>
+        </view>
         <view class="modal-actions">
           <button class="btn-ghost action-half" @tap="closeMaybeModal">取消</button>
           <button class="btn-primary action-half" @tap="confirmMaybe">确定</button>
@@ -414,15 +417,18 @@
         </view>
 
         <view class="field">
-          <view class="field-label">备注</view>
-          <input
-            v-model="editNote"
-            class="field-input"
-            :maxlength="maxNoteLength"
-            :adjust-position="false"
-            placeholder="补充一句说明"
-            placeholder-class="input-placeholder"
-          />
+          <view class="field-label">车队标签（可选，最多选 {{ maxNoteTags }} 个）</view>
+          <view class="preset-chip-grid">
+            <view
+              v-for="tag in roomNotePresets"
+              :key="tag"
+              class="preset-chip"
+              :class="{ 'preset-chip-active': editNoteTags.includes(tag) }"
+              @tap="toggleEditNoteTag(tag)"
+            >
+              {{ tag }}
+            </view>
+          </view>
         </view>
 
         <view class="modal-actions">
@@ -448,14 +454,15 @@ import { computed, ref } from 'vue'
 import { onLoad, onShareAppMessage, onUnload } from '@dcloudio/uni-app'
 import ProfileModal from '@/components/ProfileModal.vue'
 import {
-  MAX_MAYBE_NOTE_LENGTH,
-  MAX_NOTE_LENGTH,
   MAX_PLAYERS,
   MAX_REMIND_BEFORE_MINUTES,
+  MAX_ROOM_NOTE_TAGS,
+  MAYBE_NOTE_PRESETS,
   MIN_PLAYERS,
   MIN_REMIND_BEFORE_MINUTES,
   QUICK_PLAYER_COUNTS,
   REMIND_BEFORE_OPTIONS,
+  ROOM_NOTE_PRESETS,
   STATUS_LABEL_MAP,
 } from '@/config/app'
 import { dataService, isMockMode } from '@/services/dataService'
@@ -481,8 +488,9 @@ const minPlayersLimit = MIN_PLAYERS
 const maxPlayersLimit = MAX_PLAYERS
 const minRemindLimit = MIN_REMIND_BEFORE_MINUTES
 const maxRemindLimit = MAX_REMIND_BEFORE_MINUTES
-const maxNoteLength = MAX_NOTE_LENGTH
-const maxMaybeNoteLength = MAX_MAYBE_NOTE_LENGTH
+const roomNotePresets = ROOM_NOTE_PRESETS
+const maybeNotePresets = MAYBE_NOTE_PRESETS
+const maxNoteTags = MAX_ROOM_NOTE_TAGS
 const remindCustomMode = ref(false)
 const remindCustomDraft = ref('20')
 
@@ -507,7 +515,7 @@ const editCountDraft = ref('5')
 const editIsImmediate = ref(false)
 const editDate = ref(formatDateInputValue(new Date()))
 const editTime = ref(formatTimeInputValue(new Date()))
-const editNote = ref('')
+const editNoteTags = ref<string[]>([])
 
 let stopWatch: (() => void) | null = null
 
@@ -869,9 +877,14 @@ async function onSetReminderMinutes(minutes: number) {
 
 function openMaybeModal() {
   ensureProfileThen(() => {
-    draftMaybeNote.value = myMember.value?.maybeNote || ''
+    const existing = myMember.value?.maybeNote || ''
+    draftMaybeNote.value = (maybeNotePresets as readonly string[]).includes(existing) ? existing : ''
     maybeModalVisible.value = true
   })
+}
+
+function pickMaybeNote(item: string) {
+  draftMaybeNote.value = draftMaybeNote.value === item ? '' : item
 }
 
 function closeMaybeModal() {
@@ -943,8 +956,24 @@ function openEditModal() {
   const dt = new Date(room.value.startTime)
   editDate.value = formatDateInputValue(Number.isNaN(dt.getTime()) ? new Date() : dt)
   editTime.value = formatTimeInputValue(Number.isNaN(dt.getTime()) ? new Date() : dt)
-  editNote.value = room.value.note || ''
+  editNoteTags.value = (room.value.note || '')
+    .split(' · ')
+    .filter((t) => (roomNotePresets as readonly string[]).includes(t))
+    .slice(0, maxNoteTags)
   editModalVisible.value = true
+}
+
+function toggleEditNoteTag(tag: string) {
+  const idx = editNoteTags.value.indexOf(tag)
+  if (idx >= 0) {
+    editNoteTags.value = editNoteTags.value.filter((t) => t !== tag)
+    return
+  }
+  if (editNoteTags.value.length >= maxNoteTags) {
+    uni.showToast({ title: `最多选 ${maxNoteTags} 个标签`, icon: 'none' })
+    return
+  }
+  editNoteTags.value = [...editNoteTags.value, tag]
 }
 
 function closeEditModal() {
@@ -1046,7 +1075,7 @@ async function onSaveEdit() {
       startTime,
       isImmediate: editIsImmediate.value,
       maxPlayers: editMaxPlayers.value,
-      note: editNote.value,
+      note: editNoteTags.value.join(' · '),
     })
     applyDetail(detail)
     editModalVisible.value = false
@@ -1703,6 +1732,32 @@ function goHome() {
 
 .modal-input {
   margin-top: 24rpx;
+}
+
+.modal-chips {
+  margin-top: 24rpx;
+}
+
+.preset-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14rpx;
+}
+
+.preset-chip {
+  padding: 12rpx 20rpx;
+  border-radius: 16rpx;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #374151;
+}
+
+.preset-chip-active {
+  background-color: #eef2ff;
+  border-color: #4338ca;
+  color: #312e81;
 }
 
 .field {

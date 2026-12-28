@@ -35,6 +35,14 @@
 - 接入开黑前微信一次性订阅消息提醒（模板 `52qabU2-9aYG6NMVW1utC9G7PlS2xJ_-4gQkUC0Ix4o`）：默认提前 `10` 分钟（可选 `5/10/15/30` 分或关闭）；新增定时云函数 `sendReminders`（每分钟触发器 + `subscribeMessage.send` + UTC+8 时间格式化 + 改期自动重提醒）
 - 体验优化：剪贴板口令轻提示条改为悬浮在底部按钮上方（不挤压列表）；全部输入弹窗改为打开即固定靠上安全区（`align-items: flex-start; padding-top: 96rpx` + `:adjust-position="false"`），彻底解决聚焦后动态位移导致微信原生 `<input>` 文字/光标错位的 Bug；加大发车页底部留白防「一句话备注」被遮挡；微信提醒支持自定义提前 `1~120` 分钟（`sendReminders` 扫描窗口同步扩至 `125` 分钟）
 - Ready 点名接入微信订阅消息 + 每房间独立 `notifyQuota` 记账：新建 `cloudfunctions/roomAction/config.json`（开通 `subscribeMessage.send`）；「马上开」上车也领 1 份本场额度专供点名催人，定时提醒与点名共享本房间额度且发 1 条扣 1，绝不跨房间偷用队友在其他车队的券
+- **0.1.1 过审改版（去自由文本 UGC）**：个人主体 `0.1.0` 首次提审因「用户自行生成内容 / 社交-笔记」被拒（审核截图定位在 `发起约局` 页），已将 5 处对外可见自由文本输入全部改为预设选择（无需改动或重部署云函数）：
+  - `src/config/app.ts`：新增 18 项常用游戏/活动目录 `EXTRA_GAME_CATALOG`、车队标签 `ROOM_NOTE_PRESETS`、待定说明 `MAYBE_NOTE_PRESETS`、小队名称与后缀 `SQUAD_NAME_PRESETS` / `SQUAD_SUFFIX_PRESETS`
+  - `pages/create/index.vue`：「一句话备注」`<textarea>` → 最多选 2 个车队标签；「添加新游戏」自由输入框 → 18 项预设目录勾选
+  - `pages/room/index.vue`：「待定说明」与「修改车队备注」自由输入框 → 预设标签选择
+  - `components/SquadModal.vue`：「创建小队」自由输入框 → 预设主题 + 后缀组合生成
+  - `components/ProfileModal.vue`：保留官方 `chooseAvatar` 与 `type="nickname"`，文案柔和调整为身份识别表述
+  - 校验通过：`vue-tsc --noEmit` 0 错误、`build:mp-weixin` 成功，全项目 0 `<textarea>`、0 自由文本 `<input>`（仅保留数字输入与微信官方 `type="nickname"`），构建产物无 `??` 语法
+- 确定抖音快节奏宣传片 + Google Flow（`Omni 1.2 Flash`）混剪方案，已落盘至 [docs/video-plan.md](docs/video-plan.md) 供跨设备续做
 
 ### 决策与踩坑
 - 仓库设为 `Private`，方便前期记录想法、试错与个人开发过程
@@ -42,6 +50,7 @@
 - 数据模型拆分 `rooms` 与 `room_members`（复合主键 `${roomId}_${openid}`）以防并发覆盖，并用 `readyCheckRound` 轮次号替代批量重置布尔值
 - CloudBase 事务 `db.runTransaction` 不支持 `.where().get()`，因此在 `rooms` 上增加 `waitlistOrder: string[]` FIFO 队列，确保候补自动顺位补位全部只走 `doc()` 操作
 - 微信云开发默认 Node 16 环境下，`wx-server-sdk@2.6.3` 间接拉取 `sax@2.0.1`（要求 Node ≥ 22）会在 `runtime.js` 启动阶段直接崩溃，锁定 `sax@1.8.1` 即可解决
+- 个人主体微信小程序对任何对外可见的自由文本输入（UGC）审查极严，服务类目建议将 `工具 > 预约/报名` 设为主营并删除 `工具 > 备忘录`；审核员使用全新 OpenID，看不到开发者个人历史测试数据
 - 新注册未认证小程序无法使用 `open-type="share"` 转发卡片（需个人微信认证 30 元/年），先通过 4 位房间号 + 复制邀请文案跑通真机好友测试
 - Windows PowerShell 执行策略拦截 `pnpm.ps1`，本地命令统一使用 `pnpm.cmd`
 

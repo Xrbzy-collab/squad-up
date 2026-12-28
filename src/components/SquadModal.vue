@@ -95,20 +95,37 @@
         </button>
       </view>
 
-      <!-- 创建小队 -->
+      <!-- 创建小队（预设主题 + 后缀，避免自由输入） -->
       <view v-else class="tab-body form-body">
         <view class="field">
-          <view class="field-label">小队名称</view>
-          <input
-            v-model="newSquadName"
-            class="field-input"
-            :maxlength="maxSquadNameLength"
-            :adjust-position="false"
-            placeholder="例如：猛攻小分队 / 宿舍五黑群"
-            placeholder-class="input-placeholder"
-            @confirm="onCreate"
-          />
+          <view class="field-label">选择小队主题</view>
+          <view class="preset-grid">
+            <view
+              v-for="item in squadNamePresets"
+              :key="item"
+              class="preset-chip"
+              :class="{ 'preset-chip-active': selectedSquadPreset === item }"
+              @tap="selectedSquadPreset = item"
+            >
+              {{ item }}
+            </view>
+          </view>
         </view>
+        <view class="field suffix-field">
+          <view class="field-label">编号后缀（可选）</view>
+          <view class="preset-grid">
+            <view
+              v-for="suf in squadSuffixPresets"
+              :key="suf || 'none'"
+              class="preset-chip"
+              :class="{ 'preset-chip-active': selectedSquadSuffix === suf }"
+              @tap="selectedSquadSuffix = suf"
+            >
+              {{ suf || '无后缀' }}
+            </view>
+          </view>
+        </view>
+        <view class="squad-preview">将创建小队：「{{ composedSquadName }}」</view>
         <view class="form-tip">创建后会自动生成 6 位入队口令，复制发群里邀请朋友加入即可。</view>
         <button class="btn-primary submit-btn" :disabled="submitting" @tap="onCreate">
           {{ submitting ? '创建中...' : '创建并生成口令' }}
@@ -119,8 +136,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
-import { MAX_SQUAD_NAME_LENGTH } from '@/config/app'
+import { computed, ref, watch } from 'vue'
+import { SQUAD_NAME_PRESETS, SQUAD_SUFFIX_PRESETS } from '@/config/app'
 import { dataService } from '@/services/dataService'
 import type { Squad } from '@/types/squad'
 import { buildSquadInviteText } from '@/utils/time'
@@ -139,11 +156,15 @@ const emit = defineEmits<{
   (e: 'require-profile'): void
 }>()
 
-const maxSquadNameLength = MAX_SQUAD_NAME_LENGTH
+const squadNamePresets = SQUAD_NAME_PRESETS
+const squadSuffixPresets = SQUAD_SUFFIX_PRESETS
 const activeTab = ref<'list' | 'join' | 'create'>('list')
 const joinCode = ref('')
-const newSquadName = ref('')
+const selectedSquadPreset = ref<string>(SQUAD_NAME_PRESETS[0])
+const selectedSquadSuffix = ref<string>('')
 const submitting = ref(false)
+
+const composedSquadName = computed(() => `${selectedSquadPreset.value}${selectedSquadSuffix.value}`)
 
 watch(
   () => props.visible,
@@ -151,7 +172,8 @@ watch(
     if (show) {
       activeTab.value = props.initialTab || (props.squads.length > 0 ? 'list' : 'create')
       joinCode.value = ''
-      newSquadName.value = ''
+      selectedSquadPreset.value = SQUAD_NAME_PRESETS[0]
+      selectedSquadSuffix.value = ''
     }
   },
 )
@@ -220,9 +242,9 @@ async function onJoin() {
 async function onCreate() {
   if (submitting.value) return
   if (!ensureProfile()) return
-  const name = newSquadName.value.trim()
+  const name = composedSquadName.value.trim()
   if (!name) {
-    uni.showToast({ title: '请输入小队名称', icon: 'none' })
+    uni.showToast({ title: '请选择小队名称', icon: 'none' })
     return
   }
   submitting.value = true
@@ -230,7 +252,8 @@ async function onCreate() {
     const squad = await dataService.createSquad(name)
     uni.showToast({ title: `已创建，口令 ${squad.inviteCode}`, icon: 'none' })
     activeTab.value = 'list'
-    newSquadName.value = ''
+    selectedSquadPreset.value = SQUAD_NAME_PRESETS[0]
+    selectedSquadSuffix.value = ''
     emit('changed', squad._id)
   } catch (err) {
     uni.showToast({
@@ -507,6 +530,43 @@ function onDissolve(squad: Squad) {
   border-radius: 16rpx;
   font-size: 28rpx;
   color: #111827;
+}
+
+.suffix-field {
+  margin-top: 20rpx;
+}
+
+.preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.preset-chip {
+  padding: 12rpx 20rpx;
+  border-radius: 16rpx;
+  background-color: #f4f6fb;
+  border: 2rpx solid #e5e7eb;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #374151;
+}
+
+.preset-chip-active {
+  background-color: #1e1b4b;
+  border-color: #1e1b4b;
+  color: #ffffff;
+}
+
+.squad-preview {
+  margin-top: 18rpx;
+  padding: 14rpx 20rpx;
+  border-radius: 14rpx;
+  background-color: #eef2ff;
+  color: #312e81;
+  font-size: 25rpx;
+  font-weight: 600;
+  text-align: center;
 }
 
 .input-placeholder {

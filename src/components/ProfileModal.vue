@@ -1,8 +1,8 @@
 <template>
   <view v-if="visible" class="modal-mask" @tap="onCancel">
     <view class="modal-panel" @tap.stop>
-      <view class="modal-title">设置开黑名片</view>
-      <view class="modal-subtitle">朋友在车队里会看到这个称呼</view>
+      <view class="modal-title">设置昵称与头像</view>
+      <view class="modal-subtitle">用于在预约车队中识别你的身份</view>
 
       <view class="avatar-row">
         <button class="avatar-btn" open-type="chooseAvatar" @chooseavatar="onChooseAvatar">
@@ -13,14 +13,14 @@
       </view>
 
       <view class="field">
-        <view class="field-label">昵称 / 游戏 ID</view>
+        <view class="field-label">微信昵称</view>
         <input
           v-model="draftName"
           class="field-input"
           type="nickname"
           :maxlength="maxLength"
           :adjust-position="false"
-          placeholder="例如：阿泽 / 摸金鼠王"
+          placeholder="点击获取微信昵称"
           placeholder-class="input-placeholder"
           @blur="onNicknameBlur"
         />

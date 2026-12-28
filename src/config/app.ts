@@ -34,6 +34,62 @@ export const PRESET_GAMES: GameOption[] = [
   { id: 'preset-val', name: '瓦', defaultSize: 5, isPreset: true },
 ]
 
+/** 可添加的常用游戏/活动目录（个人主体过审去自由输入） */
+export const EXTRA_GAME_CATALOG: Array<{ name: string; defaultSize: number }> = [
+  { name: 'CS2', defaultSize: 5 },
+  { name: '王者荣耀', defaultSize: 5 },
+  { name: 'APEX', defaultSize: 3 },
+  { name: '永劫无间', defaultSize: 3 },
+  { name: '和平精英', defaultSize: 4 },
+  { name: 'DOTA2', defaultSize: 5 },
+  { name: '金铲铲', defaultSize: 4 },
+  { name: '守望先锋', defaultSize: 5 },
+  { name: '绝地求生', defaultSize: 4 },
+  { name: '英雄联盟手游', defaultSize: 5 },
+  { name: '第五人格', defaultSize: 4 },
+  { name: '鹅鸭杀', defaultSize: 8 },
+  { name: '怪物猎人', defaultSize: 4 },
+  { name: '我的世界', defaultSize: 6 },
+  { name: '桌游聚会', defaultSize: 6 },
+  { name: '剧本杀', defaultSize: 6 },
+  { name: '羽毛球', defaultSize: 4 },
+  { name: '台球', defaultSize: 4 },
+]
+
+export const ROOM_NOTE_PRESETS = [
+  '娱乐别压力',
+  '认真冲分',
+  '语音开麦',
+  '缺人速来',
+  '新手友好',
+  '准时发车',
+  '来个补位',
+  '休闲摸鱼',
+] as const
+
+export const MAX_ROOM_NOTE_TAGS = 2
+
+export const MAYBE_NOTE_PRESETS = [
+  '晚 15 分钟',
+  '晚 30 分钟',
+  '晚 1 小时',
+  '看加班情况',
+  '先观望一下',
+] as const
+
+export const SQUAD_NAME_PRESETS = [
+  '猛攻小分队',
+  '深夜车队',
+  '宿舍五黑队',
+  '快乐开黑屋',
+  '上分固定团',
+  '周末约局队',
+  '摸鱼突击队',
+  '老友车队',
+] as const
+
+export const SQUAD_SUFFIX_PRESETS = ['', '一队', '二队', '三队'] as const
+
 export const QUICK_PLAYER_COUNTS = [2, 3, 4, 5] as const
 
 export const STATUS_LABEL_MAP: Record<string, string> = {
