@@ -27,3 +27,12 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Promo video (Remotion)
+promo-video/node_modules/
+promo-video/out/
+promo-video/public/clips/
+promo-video/clips/*.mp4
+promo-video/clips/*.mov
+promo-video/.venv/
+

@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Ready 了吗 · 专为熟人开黑打造的轻量约局神器</title>
+    <meta
+      name="description"
+      content="固定开黑小队 0ms 秒切、18+3 项常用游戏活动一键选、2~20 人随心定制、剪贴板自动识别进房、微信定时叫醒与房主一键 Ready 点名。"
+    />
+    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+    <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+    <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
+    <!-- 顶部导航 -->
+    <header class="navbar">
+      <div class="container nav-inner">
+        <a class="brand" href="#top">
+          <img class="brand-logo" src="/logo.png" alt="Ready 了吗 Logo" width="38" height="38" />
+          <span class="brand-name">Ready 了吗</span>
+          <span class="brand-ver">v0.1.1</span>
+        </a>
+        <nav class="nav-links" aria-label="主导航">
+          <a href="#sandbox">互动体验</a>
+          <a href="#features">核心亮点</a>
+          <a href="#catalog">18 项活动</a>
+          <a href="#flow">三步发车</a>
+        </nav>
+        <a class="nav-cta" href="#sandbox">上手试玩</a>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- Hero 首屏 + 可交互仿真手机 -->
+      <section class="hero container" id="sandbox">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="dot"></span>
+            熟人约开黑轻量工具 · 告别 99+ 群聊爬楼
+          </div>
+          <h1>
+            开黑凑人，<span class="accent-green">三秒发车</span><br />
+            全员准时上线！
+          </h1>
+          <p class="hero-lead">
+            不用在微信群里反复问「今晚打不打、几缺一、人呢？」。建一个固定开黑小队，队友发车首页实时直达，满员自动顺位候补，开黑前准时叫醒，房主一键
+            Ready 点名直接开冲。
+          </p>
+
+          <div class="hero-actions">
+            <button type="button" class="btn-green" id="quick-demo-ready">
+              ⚡ 体验一键 Ready 点名
+            </button>
+            <button type="button" class="btn-ghost" id="quick-demo-clipboard">
+              📋 模拟剪贴板浮条上车
+            </button>
+          </div>
+
+          <div class="hero-stats">
+            <div class="stat-item">
+              <div class="stat-num">3 秒</div>
+              <div class="stat-label">极速发起车队</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-num">0ms</div>
+              <div class="stat-label">固定小队秒切</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-num">18+3</div>
+              <div class="stat-label">常用游戏 / 活动</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-num">2~20</div>
+              <div class="stat-label">自定义人数上限</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右侧可交互 0.1.1 手机模拟器 -->
+        <div class="hero-device">
+          <div class="simulator-switch" role="tablist" aria-label="切换体验页面">
+            <button type="button" class="sim-tab active" data-screen="index" role="tab" aria-selected="true">
+              首页 · 小队秒切
+            </button>
+            <button type="button" class="sim-tab" data-screen="create" role="tab" aria-selected="false">
+              发起约局
+            </button>
+            <button type="button" class="sim-tab" data-screen="room" role="tab" aria-selected="false">
+              开黑房间 · Ready
+            </button>
+          </div>
+
+          <div class="phone-shell">
+            <div class="phone-screen">
+              <!-- 状态栏 + 小程序导航栏 -->
+              <div class="mp-header">
+                <div class="mp-status">
+                  <span>20:45</span>
+                  <span class="mp-island"></span>
+                  <span class="mp-signal">5G · 98%</span>
+                </div>
+                <div class="mp-nav">
+                  <button type="button" class="mp-back" id="mp-back-btn" hidden aria-label="返回首页">‹</button>
+                  <span class="mp-title" id="mp-nav-title">Ready 了吗</span>
+                  <div class="mp-capsule" aria-hidden="true">
+                    <span>•••</span>
+                    <span class="cap-sep"></span>
+                    <span>◎</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 微信服务通知仿真横幅 -->
+              <div class="wx-notify" id="wx-notify" aria-live="polite">
+                <div class="wx-notify-icon">✓</div>
+                <div class="wx-notify-body">
+                  <div class="wx-notify-top">
+                    <span class="wx-notify-app">微信 · 服务通知 · 日程提醒</span>
+                    <span class="wx-notify-time">刚刚</span>
+                  </div>
+                  <div class="wx-notify-title" id="wx-notify-title">三角洲 · 猛攻小分队</div>
+                  <div class="wx-notify-sub">10分钟后开黑，快上号Ready</div>
+                </div>
+              </div>
+
+              <!-- 轻 Toast -->
+              <div class="mp-toast" id="mp-toast" role="status" aria-live="polite"></div>
+
+              <!-- 页面 1：首页 -->
+              <div class="mp-body" id="screen-index">
+                <div class="mp-hero">
+                  <div class="mp-user">
+                    <div class="mp-avatar">阿</div>
+                    <div>
+                      <div class="mp-uname">阿哲</div>
+                      <div class="mp-usub">点击切换下方小队体验 0ms 秒切</div>
+                    </div>
+                  </div>
+                  <div class="mp-seg">
+                    <div class="mp-seg-item active" id="index-active-count">进行中 (3)</div>
+                    <div class="mp-seg-item">历史局 (4)</div>
+                  </div>
+                </div>
+
+                <div class="mp-squad-bar" id="squad-pills"></div>
+
+                <div class="mp-join-bar">
+                  <input
+                    id="join-code-input"
+                    type="text"
+                    inputmode="numeric"
+                    maxlength="4"
+                    placeholder="输入 4 位房间号上车（试试 5830）"
+                  />
+                  <button type="button" id="join-code-btn">进房</button>
+                </div>
+
+                <div class="mp-room-list" id="room-list"></div>
+
+                <!-- 悬浮剪贴板识别轻提示条 -->
+                <div class="mp-clipboard-wrap" id="clipboard-banner" hidden>
+                  <div class="mp-clipboard-card">
+                    <div class="mp-clip-main">
+                      <div class="mp-clip-top">
+                        <span class="mp-clip-badge">开黑房间</span>
+                        <span class="mp-clip-title">【三角洲】今晚 21:00</span>
+                      </div>
+                      <div class="mp-clip-sub">房间号 5830 · 2/3 · 语音开麦 · 准时发车</div>
+                    </div>
+                    <div class="mp-clip-actions">
+                      <button type="button" class="mp-clip-cta" id="clip-enter-btn">进房</button>
+                      <button type="button" class="mp-clip-close" id="clip-close-btn" aria-label="关闭">×</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mp-bottom-bar">
+                  <button type="button" class="mp-btn-primary" id="go-create-btn">+ 发起约局</button>
+                </div>
+              </div>
+
+              <!-- 页面 2：发起约局 (0.1.1 预设版，无自由输入) -->
+              <div class="mp-body" id="screen-create" hidden>
+                <div class="mp-form-scroll">
+                  <div class="mp-card">
+                    <div class="mp-card-head">
+                      <span class="mp-card-title">玩什么</span>
+                      <button type="button" class="mp-link-pill" id="open-catalog-btn">+ 添加游戏</button>
+                    </div>
+                    <div class="mp-chip-grid" id="create-games"></div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-title">几点开</div>
+                    <div class="mp-chip-grid" id="create-times"></div>
+                    <div class="mp-remind-row">
+                      <span class="mp-remind-label" id="remind-label">开黑前微信提醒（提前10分）</span>
+                      <div class="mp-remind-chips" id="remind-chips"></div>
+                    </div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-head">
+                      <span class="mp-card-title">几人车</span>
+                      <button type="button" class="mp-link-pill" id="save-default-btn">设为我的默认</button>
+                    </div>
+                    <div class="mp-count-row" id="create-counts"></div>
+                    <div class="mp-stepper-row" id="custom-stepper" hidden>
+                      <div class="mp-stepper">
+                        <button type="button" id="step-minus">−</button>
+                        <span id="step-val">6</span>
+                        <button type="button" id="step-plus">+</button>
+                      </div>
+                      <span class="mp-step-hint">支持 2~20 人（内战 / 联机）</span>
+                    </div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-title">发到哪个小队</div>
+                    <div class="mp-chip-grid" id="create-squads"></div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-head">
+                      <span class="mp-card-title">车队标签</span>
+                      <span class="mp-subtle" id="tag-counter">2/2（可选）</span>
+                    </div>
+                    <div class="mp-chip-grid" id="create-tags"></div>
+                  </div>
+                </div>
+
+                <div class="mp-bottom-bar">
+                  <button type="button" class="mp-btn-primary" id="submit-room-btn">
+                    发起「三角洲」车队
+                  </button>
+                </div>
+
+                <!-- 18 项预设目录弹窗 -->
+                <div class="mp-modal-mask" id="catalog-modal" hidden>
+                  <div class="mp-modal-panel">
+                    <div class="mp-modal-title">添加新游戏</div>
+                    <div class="mp-modal-sub">从 18 项常用游戏/活动中点选添加</div>
+                    <div class="mp-catalog-grid" id="modal-catalog-grid"></div>
+                    <div class="mp-modal-actions">
+                      <button type="button" class="mp-btn-ghost" id="close-catalog-btn">取消</button>
+                      <button type="button" class="mp-btn-primary" id="confirm-catalog-btn">添加选中</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 页面 3：开黑房间 -->
+              <div class="mp-body" id="screen-room" hidden>
+                <div class="mp-room-scroll">
+                  <div class="mp-room-hero" id="room-hero-card"></div>
+
+                  <div class="mp-ready-banner" id="room-ready-banner" hidden>
+                    <div class="mp-ready-top">
+                      <span>Ready 点名进行中</span>
+                      <span id="room-ready-count">0/3 已就位</span>
+                    </div>
+                    <div class="mp-ready-sub" id="room-ready-sub">正在等待队友确认就位...</div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-head">
+                      <span class="mp-card-title">正式车位</span>
+                      <span class="mp-subtle" id="room-seat-ratio">3/3</span>
+                    </div>
+                    <div class="mp-member-list" id="room-joined-list"></div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-head">
+                      <span class="mp-card-title">候补队列</span>
+                      <span class="mp-wait-badge">1 人排队中</span>
+                    </div>
+                    <div class="mp-member-row">
+                      <span class="mp-wait-rank">#1</span>
+                      <div class="mp-m-avatar amber">宇</div>
+                      <div class="mp-m-info">
+                        <div class="mp-m-name">小宇</div>
+                        <div class="mp-m-sub">有人下车自动顺位补上</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="mp-card">
+                    <div class="mp-card-title">房主管理</div>
+                    <div class="mp-host-actions">
+                      <button type="button" class="mp-btn-ready" id="room-start-ready">
+                        发起 Ready 点名
+                      </button>
+                      <button type="button" class="mp-btn-secondary" id="room-sim-notify">
+                        模拟微信日程提醒
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p class="device-tip">👆 上方手机界面可直接点击试玩：切小队、加 18 项活动、发起车队、点名亮绿</p>
+        </div>
+      </section>
+
+      <!-- 核心亮点 6 卡 Bento -->
+      <section class="section container" id="features">
+        <div class="section-header">
+          <span class="section-kicker">核心亮点</span>
+          <h2>把熟人开黑的每一步，压缩到一秒搞定</h2>
+          <p>不为陌生人社交添乱，只解决熟人开黑「凑人慢、忘时间、找不到车」三大痛点。</p>
+        </div>
+
+        <div class="bento-grid">
+          <article class="bento-card">
+            <div class="bento-icon indigo">⚡</div>
+            <h3>固定开黑小队 · 0ms 秒切</h3>
+            <p>建个「猛攻小分队」或「深夜车队」，6 位口令入队一次长期有效。之后队里谁发车，首页直接看到。</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon green">🎮</div>
+            <h3>3 预设 + 18 项常用活动</h3>
+            <p>内置三角洲、LOL、瓦，一键扩充 CS2、王者、APEX、剧本杀、羽毛球等 18 项活动，线上线下全都能约。</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon indigo">👥</div>
+            <h3>2~20 人定制 · 一键默认</h3>
+            <p>2~5 人快捷点选，也支持自定义 2~20 人内战与联机大车队；点一下「设为我的默认」，下次进页直接发车。</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon green">📋</div>
+            <h3>剪贴板自动识别进房</h3>
+            <p>微信群复制房间号或小队邀请，切回小程序自动弹出底部悬浮轻提示条，点一下「进房」秒上车。</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon amber">🔁</div>
+            <h3>满员自动顺位候补</h3>
+            <p>人满了不再白等，直接排进候补队列；一旦有正式队员下车或临时鸽了，#1 候补自动顶上正式坑位。</p>
+          </article>
+
+          <article class="bento-card">
+            <div class="bento-icon green">🔔</div>
+            <h3>微信定时叫醒 · 一键 Ready</h3>
+            <p>支持提前 1~120 分钟定时提醒，开黑前微信服务通知准时叫人；开打前房主一键发起 Ready 点名，全员亮绿立刻开冲。</p>
+          </article>
+        </div>
+      </section>
+
+      <!-- 18+3 项游戏/活动目录 -->
+      <section class="section container" id="catalog">
+        <div class="section-header">
+          <span class="section-kicker">活动目录</span>
+          <h2>不止端游手游，线下聚会也能一键约局</h2>
+          <p>点击任意卡片，直接带入上方手机模拟器里发起对应车队。</p>
+        </div>
+
+        <div class="filter-bar" id="catalog-filters">
+          <button type="button" class="filter-pill active" data-cat="all">全部 (21)</button>
+          <button type="button" class="filter-pill" data-cat="pc">端游电竞</button>
+          <button type="button" class="filter-pill" data-cat="mobile">手游开黑</button>
+          <button type="button" class="filter-pill" data-cat="offline">派对 / 线下</button>
+        </div>
+
+        <div class="catalog-wall" id="catalog-wall"></div>
+      </section>
+
+      <!-- 三步发车流程 -->
+      <section class="section container" id="flow">
+        <div class="section-header">
+          <span class="section-kicker">三步上手</span>
+          <h2>今晚这局，从 3 秒发车开始</h2>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">01</div>
+            <h3>建个固定小队</h3>
+            <p>挑个预设队名（如「猛攻小分队」「宿舍五黑队」），把 6 位口令丢进老友群，一次入队以后免反复拉人。</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">02</div>
+            <h3>点选发车 · 顺位候补</h3>
+            <p>选游戏、时间、人数和最多 2 个预设标签（如「语音开麦 · 准时发车」），满员自动进入候补排队。</p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">03</div>
+            <h3>准时叫醒 · 一键 Ready</h3>
+            <p>开黑前微信服务通知自动提醒，房主一键发起 Ready 点名，全员亮绿立刻上号开冲。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <div class="footer-brand">
+          <img src="/logo.png" alt="Ready 了吗" width="32" height="32" />
+          <div>
+            <div class="footer-title">Ready 了吗</div>
+            <div class="footer-sub">专为熟人开黑打造的轻量约局神器 · v0.1.1</div>
+          </div>
+        </div>
+        <a class="footer-top" href="#sandbox">回到互动体验 ↑</a>
+      </div>
+    </footer>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

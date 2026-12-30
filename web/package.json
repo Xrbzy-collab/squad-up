@@ -1,0 +1,13 @@
+{
+  "name": "ready-lema-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Ready 了吗 - 熟人约开黑轻量神器官方展示与互动体验站",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check public/app.js"
+  }
+}
